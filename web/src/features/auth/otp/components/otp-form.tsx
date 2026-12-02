@@ -24,11 +24,13 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { cancelCompanyLoginVerification } from '../../api'
 import { useAuthRedirect } from '../../hooks/use-auth-redirect'
 import {
   SecureVerificationDialog,
   useSecureVerification,
 } from '../../secure-verification'
+import { OAuthLoginMode } from '../../types'
 
 export function OtpForm() {
   const { t } = useTranslation()
@@ -70,6 +72,10 @@ export function OtpForm() {
           return
         }
         if (!bundle) {
+          if (pending.challenge.login_mode === OAuthLoginMode.Company) {
+            await cancelCompanyLoginVerification(pending.challenge.flow_token)
+            if (!active) return
+          }
           redirectToLogin()
           return
         }

@@ -294,14 +294,7 @@ func RefreshLoginSession(rawRefreshToken, expectedSID, ip, userAgent string) (*A
 }
 
 func RevokeByRefreshToken(rawRefreshToken, expectedSID, reason string) error {
-	sid, secret, ok := splitRefreshToken(rawRefreshToken)
-	if !ok {
-		return nil
-	}
-	if expectedSID = strings.TrimSpace(expectedSID); expectedSID != "" && expectedSID != sid {
-		return ErrLoginSessionMismatch
-	}
-	_, err := model.RevokeUserSessionByRefreshHash(sid, hashRefreshSecret(secret), reason)
+	_, err := RevokePresentedRefresh(rawRefreshToken, expectedSID, reason)
 	return err
 }
 
@@ -490,4 +483,45 @@ func FormatAuthError(err error) string {
 		return ""
 	}
 	return fmt.Sprintf("authentication failed: %v", err)
+}
+
+func ProveRefreshIdentity(raw, expectedSID string) (AuthIdentity, error) {
+	sid, secret, ok := splitRefreshToken(raw)
+	if !ok {
+		return AuthIdentity{}, ErrRefreshTokenInvalid
+	}
+	if expectedSID = strings.TrimSpace(expectedSID); expectedSID != "" && expectedSID != sid {
+		return AuthIdentity{}, ErrLoginSessionMismatch
+	}
+	s, err := model.ProveUserSessionRefresh(sid, hashRefreshSecret(secret), hashRefreshSecret(deriveNextRefreshSecret(sid, secret)), time.Now().Unix(), RefreshReplayWindow)
+	if err != nil {
+		switch {
+		case errors.Is(err, model.ErrUserSessionInactive), errors.Is(err, model.ErrUserSessionRefreshReuse):
+			return AuthIdentity{}, ErrLoginSessionRevoked
+		case errors.Is(err, model.ErrUserSessionRefreshInvalid):
+			return AuthIdentity{}, ErrRefreshTokenInvalid
+		default:
+			return AuthIdentity{}, err
+		}
+	}
+	id := AuthIdentity{UserID: s.UserID, SessionID: sid, UserAuthVersion: s.UserAuthVersion, SessionVersion: s.Version}
+	_, _, err = ValidateLoginSession(id)
+	return id, err
+}
+
+// RevokePresentedRefresh returns a SID only after the presented secret has
+// actually authorized revocation. The SID alone never authorizes cleanup.
+func RevokePresentedRefresh(raw, expectedSID, reason string) (string, error) {
+	sid, secret, ok := splitRefreshToken(raw)
+	if !ok {
+		return "", nil
+	}
+	if expectedSID = strings.TrimSpace(expectedSID); expectedSID != "" && expectedSID != sid {
+		return "", ErrLoginSessionMismatch
+	}
+	revoked, err := model.RevokeUserSessionByRefreshHash(sid, hashRefreshSecret(secret), reason)
+	if err != nil || !revoked {
+		return "", err
+	}
+	return sid, nil
 }

@@ -380,101 +380,7 @@ func updatePricing() {
 			pricing.Tags = meta.Tags
 			pricing.VendorID = meta.VendorID
 		}
-		modelPrice, findPrice := ratio_setting.GetModelPrice(model, false)
-		if findPrice {
-			pricing.ModelPrice = modelPrice
-			pricing.QuotaType = 1
-		} else {
-			modelRatio, _, _ := ratio_setting.GetModelRatio(model)
-			pricing.ModelRatio = modelRatio
-			pricing.CompletionRatio = ratio_setting.GetCompletionRatio(model)
-			pricing.QuotaType = 0
-		}
-		if cacheRatio, ok := ratio_setting.GetCacheRatio(model); ok {
-			pricing.CacheRatio = &cacheRatio
-		}
-		if createCacheRatio, ok := ratio_setting.GetCreateCacheRatio(model); ok {
-			pricing.CreateCacheRatio = &createCacheRatio
-		}
-		if imageRatio, ok := ratio_setting.GetImageRatio(model); ok {
-			pricing.ImageRatio = &imageRatio
-		}
-		if ratio_setting.ContainsAudioRatio(model) {
-			audioRatio := ratio_setting.GetAudioRatio(model)
-			pricing.AudioRatio = &audioRatio
-		}
-		if ratio_setting.ContainsAudioCompletionRatio(model) {
-			audioCompletionRatio := ratio_setting.GetAudioCompletionRatio(model)
-			pricing.AudioCompletionRatio = &audioCompletionRatio
-		}
-		if billingMode := billing_setting.GetBillingMode(model); billingMode == "tiered_expr" {
-			if expr, ok := billing_setting.GetBillingExpr(model); ok && strings.TrimSpace(expr) != "" {
-				pricing.BillingMode = billingMode
-				pricing.BillingExpr = expr
-			}
-		} else if target, resolved := ResolveTaskModelAlias(pluginGeneration, model); resolved && target.Declared != "" {
-			if tailMode := billing_setting.GetBillingMode(target.Declared); tailMode == "tiered_expr" {
-				if expr, ok := billing_setting.GetBillingExpr(target.Declared); ok && strings.TrimSpace(expr) != "" {
-					pricing.BillingMode = tailMode
-					pricing.BillingExpr = expr
-				}
-			}
-		}
-		usageModel := model
-		plugin, ok := pluginGeneration.GetByModel(model)
-		if !ok {
-			if target, resolved := ResolveTaskModelAlias(pluginGeneration, model); resolved {
-				plugin, ok = pluginGeneration.Get(target.PluginKey)
-				usageModel = target.Declared
-			}
-		}
-		if ok && plugin != nil {
-			usageSchema, usageExamples := plugin.Meta.UsageForModel(usageModel)
-			pricing.BillingUsageSchema = jsplugin.CloneUsageSchema(usageSchema)
-			pricing.BillingUsageExamples = jsplugin.CloneUsageExamples(usageExamples)
-		}
-		providers := pluginGeneration.PluginsByModel(model)
-		hasProviderOverride, relayed := false, false
-		for _, provider := range providers {
-			if _, configured := billing_setting.GetPluginBillingExpr(provider.Meta.Key, model); configured {
-				hasProviderOverride = true
-			}
-			relayed = relayed || provider.Meta.RelaysModel(model)
-		}
-		// The model-level price may be only a chat price: a provider also
-		// relays the model, or the expression reads chat request quantities.
-		// List the providers so those whose tasks it cannot price show as
-		// unconfigured.
-		tieredModel := pricing.BillingMode == billing_setting.BillingModeTieredExpr
-		if hasProviderOverride || relayed || tieredModel && (len(providers) >= 2 || billingexpr.UsesChatQuantities(pricing.BillingExpr)) {
-			_, defaultPrice := ratio_setting.GetDefaultModelPriceMap()[model]
-			perCall := pricing.QuotaType == 1 || defaultPrice
-			for _, provider := range providers {
-				schema, examples := provider.Meta.UsageForModel(model)
-				if schema == nil {
-					schema = map[string]jsplugin.UsageFieldSchema{}
-				}
-				expression, overridden, hasExpression := billing_setting.ResolveTaskBillingExpr(provider.Meta.Key, model, "")
-				relaysModel := provider.Meta.RelaysModel(model)
-				mode := billing_setting.BillingModeRatio
-				// Inherited ratio pricing prices the provider's tasks per call
-				// only; with just a token ratio its tasks have no price.
-				if hasExpression || billing_setting.GetBillingMode(model) == billing_setting.BillingModeTieredExpr || relaysModel && !perCall {
-					mode = billing_setting.BillingModeTieredExpr
-				}
-				if mode == billing_setting.BillingModeTieredExpr && (!billing_setting.TaskExprCompatible(expression, schema) || !billing_setting.TaskPriceExpr(expression, overridden, relaysModel)) {
-					expression = ""
-				}
-				pricing.BillingPluginVariants = append(pricing.BillingPluginVariants, PricingPluginVariant{
-					PluginKey: provider.Meta.Key, PluginName: provider.Meta.Name, Icon: provider.Meta.Icon,
-					BillingExpr: expression, BillingMode: mode,
-					BillingUsageSchema: jsplugin.CloneUsageSchema(schema), BillingUsageExamples: jsplugin.CloneUsageExamples(examples),
-				})
-			}
-			// An expression reading u() prices tasks only; ordinary requests
-			// reject it.
-			pricing.OrdinaryPricing = (relayed || ordinaryChannelModels[model]) && !(tieredModel && billingexpr.UsedVars(pricing.BillingExpr)["u"])
-		}
+		pricing.setModelPrices(pluginGeneration, pluginGeneration.PluginsByModel(model), ordinaryChannelModels[model])
 		pricingMap = append(pricingMap, pricing)
 	}
 
@@ -499,4 +405,108 @@ func updatePricing() {
 // GetSupportedEndpointMap 返回全局端点到路径的映射
 func GetSupportedEndpointMap() map[string]common.EndpointInfo {
 	return supportedEndpointMap
+}
+
+// setModelPrices fills the price and usage fields displayed by the model
+// square and the employee issuance preview. The caller selects the routes.
+func (pricing *Pricing) setModelPrices(pluginGeneration *jsplugin.RoutingGeneration, providers []*jsplugin.LoadedPlugin, ordinaryChannel bool) bool {
+	model := pricing.ModelName
+	hasRatio := false
+	modelPrice, findPrice := ratio_setting.GetModelPrice(model, false)
+	if findPrice {
+		pricing.ModelPrice = modelPrice
+		pricing.QuotaType = 1
+	} else {
+		pricing.ModelRatio, hasRatio, _ = ratio_setting.GetModelRatio(model)
+		pricing.CompletionRatio = ratio_setting.GetCompletionRatio(model)
+		pricing.QuotaType = 0
+	}
+	if cacheRatio, ok := ratio_setting.GetCacheRatio(model); ok {
+		pricing.CacheRatio = &cacheRatio
+	}
+	if createCacheRatio, ok := ratio_setting.GetCreateCacheRatio(model); ok {
+		pricing.CreateCacheRatio = &createCacheRatio
+	}
+	if imageRatio, ok := ratio_setting.GetImageRatio(model); ok {
+		pricing.ImageRatio = &imageRatio
+	}
+	if ratio_setting.ContainsAudioRatio(model) {
+		audioRatio := ratio_setting.GetAudioRatio(model)
+		pricing.AudioRatio = &audioRatio
+	}
+	if ratio_setting.ContainsAudioCompletionRatio(model) {
+		audioCompletionRatio := ratio_setting.GetAudioCompletionRatio(model)
+		pricing.AudioCompletionRatio = &audioCompletionRatio
+	}
+	if billingMode := billing_setting.GetBillingMode(model); billingMode == "tiered_expr" {
+		if expr, ok := billing_setting.GetBillingExpr(model); ok && strings.TrimSpace(expr) != "" {
+			pricing.BillingMode = billingMode
+			pricing.BillingExpr = expr
+		}
+	} else if target, resolved := ResolveTaskModelAlias(pluginGeneration, model); resolved && target.Declared != "" {
+		if tailMode := billing_setting.GetBillingMode(target.Declared); tailMode == "tiered_expr" {
+			if expr, ok := billing_setting.GetBillingExpr(target.Declared); ok && strings.TrimSpace(expr) != "" {
+				pricing.BillingMode = tailMode
+				pricing.BillingExpr = expr
+			}
+		}
+	}
+	usageModel := model
+	plugin, ok := pluginGeneration.GetByModel(model)
+	if !ok && len(providers) == 1 {
+		plugin, ok = providers[0], true
+	}
+	if !ok {
+		if target, resolved := ResolveTaskModelAlias(pluginGeneration, model); resolved {
+			plugin, ok = pluginGeneration.Get(target.PluginKey)
+			usageModel = target.Declared
+		}
+	}
+	if ok && plugin != nil {
+		usageSchema, usageExamples := plugin.Meta.UsageForModel(usageModel)
+		pricing.BillingUsageSchema = jsplugin.CloneUsageSchema(usageSchema)
+		pricing.BillingUsageExamples = jsplugin.CloneUsageExamples(usageExamples)
+	}
+	hasProviderOverride, relayed := false, false
+	for _, provider := range providers {
+		if _, configured := billing_setting.GetPluginBillingExpr(provider.Meta.Key, model); configured {
+			hasProviderOverride = true
+		}
+		relayed = relayed || provider.Meta.RelaysModel(model)
+	}
+	// The model-level price may be only a chat price: a provider also
+	// relays the model, or the expression reads chat request quantities.
+	// List the providers so those whose tasks it cannot price show as
+	// unconfigured.
+	tieredModel := pricing.BillingMode == billing_setting.BillingModeTieredExpr
+	if hasProviderOverride || relayed || tieredModel && (len(providers) >= 2 || billingexpr.UsesChatQuantities(pricing.BillingExpr)) {
+		_, defaultPrice := ratio_setting.GetDefaultModelPriceMap()[model]
+		perCall := pricing.QuotaType == 1 || defaultPrice
+		for _, provider := range providers {
+			schema, examples := provider.Meta.UsageForModel(model)
+			if schema == nil {
+				schema = map[string]jsplugin.UsageFieldSchema{}
+			}
+			expression, overridden, hasExpression := billing_setting.ResolveTaskBillingExpr(provider.Meta.Key, model, "")
+			relaysModel := provider.Meta.RelaysModel(model)
+			mode := billing_setting.BillingModeRatio
+			// Inherited ratio pricing prices the provider's tasks per call
+			// only; with just a token ratio its tasks have no price.
+			if hasExpression || billing_setting.GetBillingMode(model) == billing_setting.BillingModeTieredExpr || relaysModel && !perCall {
+				mode = billing_setting.BillingModeTieredExpr
+			}
+			if mode == billing_setting.BillingModeTieredExpr && (!billing_setting.TaskExprCompatible(expression, schema) || !billing_setting.TaskPriceExpr(expression, overridden, relaysModel)) {
+				expression = ""
+			}
+			pricing.BillingPluginVariants = append(pricing.BillingPluginVariants, PricingPluginVariant{
+				PluginKey: provider.Meta.Key, PluginName: provider.Meta.Name, Icon: provider.Meta.Icon,
+				BillingExpr: expression, BillingMode: mode,
+				BillingUsageSchema: jsplugin.CloneUsageSchema(schema), BillingUsageExamples: jsplugin.CloneUsageExamples(examples),
+			})
+		}
+		// An expression reading u() prices tasks only; ordinary requests
+		// reject it.
+		pricing.OrdinaryPricing = (relayed || ordinaryChannel) && !(tieredModel && billingexpr.UsedVars(pricing.BillingExpr)["u"])
+	}
+	return findPrice || hasRatio || pricing.BillingExpr != "" || len(pricing.BillingPluginVariants) > 0
 }

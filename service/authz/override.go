@@ -24,7 +24,7 @@ func SetUserPermissions(userID int, permissions PermissionsMap) error {
 	}
 
 	for resource, actions := range permissions {
-		if !isKnownResource(resource) {
+		if !isKnownResource(resource) || resource == ResourceChannel || resource == ResourceTaskPlugin {
 			continue
 		}
 		if _, err := e.RemoveFilteredPolicy(0, UserSubject(userID), resource); err != nil {
@@ -46,7 +46,7 @@ func SetUserPermissionsInTx(tx *gorm.DB, userID int, permissions PermissionsMap)
 	}
 
 	for resource, actions := range permissions {
-		if !isKnownResource(resource) {
+		if !isKnownResource(resource) || resource == ResourceChannel || resource == ResourceTaskPlugin {
 			continue
 		}
 		if err := tx.Where("ptype = ? AND v0 = ? AND v1 = ?", "p", UserSubject(userID), resource).Delete(&model.CasbinRule{}).Error; err != nil {

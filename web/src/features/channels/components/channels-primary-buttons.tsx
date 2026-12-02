@@ -57,6 +57,7 @@ import {
   ADMIN_PERMISSION_ACTIONS,
   ADMIN_PERMISSION_RESOURCES,
   hasPermission,
+  useIsCompanyUser,
 } from '@/lib/admin-permissions'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -88,6 +89,7 @@ export function ChannelsPrimaryButtons() {
     upstream,
   } = useChannels()
   const queryClient = useQueryClient()
+  const company = useIsCompanyUser()
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [showConsistencyDialog, setShowConsistencyDialog] = useState(false)
   const [isRepairingConsistency, setIsRepairingConsistency] = useState(false)
@@ -110,43 +112,46 @@ export function ChannelsPrimaryButtons() {
   return (
     <>
       <div className='flex flex-wrap items-center gap-2'>
-        <NodeSyncIndicator topics={['channels']} />
-        <div ref={setPriorityActionContainer} className='empty:hidden' />
-        {/* Desktop: Toggle switches visible */}
-        <div className='bg-muted/40 hidden h-8 shrink-0 items-center gap-2.5 rounded-lg border px-2.5 sm:flex'>
-          <div className='text-muted-foreground has-data-checked:text-foreground flex items-center gap-2'>
-            <Label
-              htmlFor='channel-batch-mode'
-              className='cursor-pointer gap-1.5 text-xs whitespace-nowrap'
-            >
-              <ListChecks className='size-3.5' aria-hidden />
-              {t('Batch Operations')}
-            </Label>
-            <Switch
-              id='channel-batch-mode'
-              size='sm'
-              checked={batchMode}
-              onCheckedChange={handleBatchModeToggle}
-            />
-          </div>
-          <Separator orientation='vertical' className='my-2' />
-          <div className='text-muted-foreground has-data-checked:text-foreground flex items-center gap-2'>
-            <Label
-              htmlFor='tag-mode'
-              className='cursor-pointer gap-1.5 text-xs whitespace-nowrap'
-            >
-              <Tags className='size-3.5' aria-hidden />
-              {t('Tag Mode')}
-            </Label>
-            <Switch
-              id='tag-mode'
-              size='sm'
-              checked={enableTagMode}
-              onCheckedChange={handleTagModeToggle}
-            />
-          </div>
-        </div>
-
+        {!company && (
+          <>
+            <NodeSyncIndicator topics={['channels']} />
+            <div ref={setPriorityActionContainer} className='empty:hidden' />
+            {/* Desktop: Toggle switches visible */}
+            <div className='bg-muted/40 hidden h-8 shrink-0 items-center gap-2.5 rounded-lg border px-2.5 sm:flex'>
+              <div className='text-muted-foreground has-data-checked:text-foreground flex items-center gap-2'>
+                <Label
+                  htmlFor='channel-batch-mode'
+                  className='cursor-pointer gap-1.5 text-xs whitespace-nowrap'
+                >
+                  <ListChecks className='size-3.5' aria-hidden />
+                  {t('Batch Operations')}
+                </Label>
+                <Switch
+                  id='channel-batch-mode'
+                  size='sm'
+                  checked={batchMode}
+                  onCheckedChange={handleBatchModeToggle}
+                />
+              </div>
+              <Separator orientation='vertical' className='my-2' />
+              <div className='text-muted-foreground has-data-checked:text-foreground flex items-center gap-2'>
+                <Label
+                  htmlFor='tag-mode'
+                  className='cursor-pointer gap-1.5 text-xs whitespace-nowrap'
+                >
+                  <Tags className='size-3.5' aria-hidden />
+                  {t('Tag Mode')}
+                </Label>
+                <Switch
+                  id='tag-mode'
+                  size='sm'
+                  checked={enableTagMode}
+                  onCheckedChange={handleTagModeToggle}
+                />
+              </div>
+            </div>
+          </>
+        )}
         <ChannelSortControl
           field={(sorting[0]?.id ?? 'priority') as ChannelSortBy}
           desc={sorting[0]?.desc ?? true}
@@ -183,111 +188,113 @@ export function ChannelsPrimaryButtons() {
         </Tooltip>
 
         {/* More Actions */}
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={<Button variant='outline' size='icon' />}
-            aria-label={t('More actions')}
-          >
-            <MoreHorizontal className='size-4' aria-hidden />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align='end' className='w-56'>
-            {/* Mobile-only: toggle switches */}
-            <DropdownMenuCheckboxItem
-              className='sm:hidden'
-              checked={batchMode}
-              onCheckedChange={handleBatchModeToggle}
+        {!company && (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={<Button variant='outline' size='icon' />}
+              aria-label={t('More actions')}
             >
-              <ListChecks className='mr-2 h-4 w-4' />
-              {t('Batch Operations')}
-            </DropdownMenuCheckboxItem>
+              <MoreHorizontal className='size-4' aria-hidden />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align='end' className='w-56'>
+              {/* Mobile-only: toggle switches */}
+              <DropdownMenuCheckboxItem
+                className='sm:hidden'
+                checked={batchMode}
+                onCheckedChange={handleBatchModeToggle}
+              >
+                <ListChecks className='mr-2 h-4 w-4' />
+                {t('Batch Operations')}
+              </DropdownMenuCheckboxItem>
 
-            <DropdownMenuCheckboxItem
-              className='sm:hidden'
-              checked={enableTagMode}
-              onCheckedChange={handleTagModeToggle}
-            >
-              <Tags className='mr-2 h-4 w-4' />
-              {t('Tag Mode')}
-            </DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem
+                className='sm:hidden'
+                checked={enableTagMode}
+                onCheckedChange={handleTagModeToggle}
+              >
+                <Tags className='mr-2 h-4 w-4' />
+                {t('Tag Mode')}
+              </DropdownMenuCheckboxItem>
 
-            <DropdownMenuSeparator className='sm:hidden' />
+              <DropdownMenuSeparator className='sm:hidden' />
 
-            <DropdownMenuItem
-              onClick={() => {
-                handleTestAllChannels(queryClient)
-              }}
-            >
-              {t('Test All Channels')}
-              <DropdownMenuShortcut>
-                <TestTube className='h-4 w-4' />
-              </DropdownMenuShortcut>
-            </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => {
+                  handleTestAllChannels(queryClient)
+                }}
+              >
+                {t('Test All Channels')}
+                <DropdownMenuShortcut>
+                  <TestTube className='h-4 w-4' />
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
 
-            <DropdownMenuItem
-              onClick={() => {
-                handleUpdateAllBalances(queryClient)
-              }}
-            >
-              {t('Update All Balances')}
-              <DropdownMenuShortcut>
-                <DollarSign className='h-4 w-4' />
-              </DropdownMenuShortcut>
-            </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => {
+                  handleUpdateAllBalances(queryClient)
+                }}
+              >
+                {t('Update All Balances')}
+                <DropdownMenuShortcut>
+                  <DollarSign className='h-4 w-4' />
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
 
-            <DropdownMenuSeparator />
+              <DropdownMenuSeparator />
 
-            <DropdownMenuItem
-              onClick={() => upstream.detectAllUpdates()}
-              disabled={upstream.detectAllLoading}
-            >
-              {t('Detect All Upstream Updates')}
-              <DropdownMenuShortcut>
-                <RefreshCw className='h-4 w-4' />
-              </DropdownMenuShortcut>
-            </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => upstream.detectAllUpdates()}
+                disabled={upstream.detectAllLoading}
+              >
+                {t('Detect All Upstream Updates')}
+                <DropdownMenuShortcut>
+                  <RefreshCw className='h-4 w-4' />
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
 
-            <DropdownMenuItem
-              onClick={() => upstream.applyAllUpdates()}
-              disabled={upstream.applyAllLoading}
-            >
-              {t('Apply All Upstream Updates')}
-              <DropdownMenuShortcut>
-                <ArrowUpFromLine className='h-4 w-4' />
-              </DropdownMenuShortcut>
-            </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => upstream.applyAllUpdates()}
+                disabled={upstream.applyAllLoading}
+              >
+                {t('Apply All Upstream Updates')}
+                <DropdownMenuShortcut>
+                  <ArrowUpFromLine className='h-4 w-4' />
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
 
-            <DropdownMenuSeparator />
+              <DropdownMenuSeparator />
 
-            <DropdownMenuItem
-              onSelect={(e) => {
-                e.preventDefault()
-                setShowConsistencyDialog(true)
-              }}
-            >
-              {t('Repair Channel Consistency')}
-              <DropdownMenuShortcut>
-                <Settings2 className='h-4 w-4' />
-              </DropdownMenuShortcut>
-            </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={(e) => {
+                  e.preventDefault()
+                  setShowConsistencyDialog(true)
+                }}
+              >
+                {t('Repair Channel Consistency')}
+                <DropdownMenuShortcut>
+                  <Settings2 className='h-4 w-4' />
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
 
-            <DropdownMenuSeparator />
+              <DropdownMenuSeparator />
 
-            <DropdownMenuItem
-              onSelect={(e) => {
-                e.preventDefault()
-                if (!canEditSensitive) return
-                setShowDeleteDialog(true)
-              }}
-              disabled={!canEditSensitive}
-              className='text-destructive focus:text-destructive'
-            >
-              {t('Delete All Disabled')}
-              <DropdownMenuShortcut>
-                <Trash2 className='h-4 w-4' />
-              </DropdownMenuShortcut>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+              <DropdownMenuItem
+                onSelect={(e) => {
+                  e.preventDefault()
+                  if (!canEditSensitive) return
+                  setShowDeleteDialog(true)
+                }}
+                disabled={!canEditSensitive}
+                className='text-destructive focus:text-destructive'
+              >
+                {t('Delete All Disabled')}
+                <DropdownMenuShortcut>
+                  <Trash2 className='h-4 w-4' />
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </div>
 
       <ConfirmDialog

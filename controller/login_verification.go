@@ -2,6 +2,8 @@ package controller
 
 import (
 	"encoding/json"
+	"errors"
+	"github.com/QuantumNous/new-api/service/companysession"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -31,12 +33,21 @@ func VerifyLogin(c *gin.Context) {
 		writeSecurityOperationError(c, service.ErrProofMethod)
 		return
 	}
-	bundle, migration, err := service.VerifyLoginCode(request.FlowToken, request.Code, c.ClientIP(), c.Request.UserAgent())
+	v, err := service.RequireLoginVerification(request.FlowToken, service.VerificationMethodTwoFA)
 	if err != nil {
 		writeSecurityOperationError(c, err)
 		return
 	}
-	completeVerifiedLoginResponse(c, bundle, service.VerificationMethodTwoFA, migration)
+	pending, err := companyChallengeAccess(c, v, request.FlowToken)
+	if err != nil {
+		companyFailure(c, err, "challenge_verify", v.State.UserID)
+		return
+	}
+	if err := service.VerifyLoginFactor(v, request.Code); err != nil {
+		writeSecurityOperationError(c, err)
+		return
+	}
+	finishLoginVerification(c, request.FlowToken, v, service.VerificationMethodTwoFA, pending)
 }
 
 func LoginPasskeyBegin(c *gin.Context) {
@@ -51,6 +62,10 @@ func LoginPasskeyBegin(c *gin.Context) {
 	verification, err := service.RequireLoginVerification(request.FlowToken, service.VerificationMethodPasskey)
 	if err != nil {
 		writeSecurityOperationError(c, err)
+		return
+	}
+	if _, err := companyChallengeAccess(c, verification, request.FlowToken); err != nil {
+		companyFailure(c, err, "passkey_begin", verification.State.UserID)
 		return
 	}
 	credential, err := model.GetPasskeyByUserID(verification.State.UserID)
@@ -99,6 +114,11 @@ func LoginPasskeyFinish(c *gin.Context) {
 		writeSecurityOperationError(c, err)
 		return
 	}
+	pending, err := companyChallengeAccess(c, verification, request.FlowToken)
+	if err != nil {
+		companyFailure(c, err, "passkey_finish", verification.State.UserID)
+		return
+	}
 	parsed, err := protocol.ParseCredentialRequestResponseBytes(request.Credential)
 	if err != nil {
 		writeSecurityOperationError(c, err)
@@ -138,12 +158,7 @@ func LoginPasskeyFinish(c *gin.Context) {
 		writeSecurityOperationError(c, err)
 		return
 	}
-	bundle, migration, err := service.CompleteLoginVerification(request.FlowToken, verification, service.VerificationMethodPasskey, c.ClientIP(), c.Request.UserAgent())
-	if err != nil {
-		writeSecurityOperationError(c, err)
-		return
-	}
-	completeVerifiedLoginResponse(c, bundle, service.VerificationMethodPasskey, migration)
+	finishLoginVerification(c, request.FlowToken, verification, service.VerificationMethodPasskey, pending)
 }
 
 func completeVerifiedLoginResponse(c *gin.Context, bundle *service.AuthBundle, method string, migration *service.LegacyGitHubMigration) {
@@ -167,4 +182,94 @@ func completeVerifiedLoginResponse(c *gin.Context, bundle *service.AuthBundle, m
 		})
 	}
 	writeLoginResponse(c, user, bundle)
+}
+
+// companyChallengeAccess uses both the already-authenticated local factor
+// challenge and its original browser. An ordinary login needs no upstream call.
+type companyChallenge struct {
+	store   *companysession.Store
+	browser string
+	subject common.CompanySubject
+	grant   common.CompanyGrant
+}
+
+func companyChallengeAccess(c *gin.Context, v *service.LoginVerification, flowToken string) (*companyChallenge, error) {
+	if !v.IsCompanyLogin() {
+		return nil, nil
+	}
+	store, err := service.CompanyStore()
+	if err != nil {
+		return nil, err
+	}
+	browser, _ := c.Cookie(companysession.CookieName)
+	grant, uid, err := store.Challenge(c.Request.Context(), browser, flowToken)
+	if err != nil {
+		return nil, err
+	}
+	if uid != v.State.UserID {
+		return nil, common.CompanySessionInvalid
+	}
+	binding, err := model.CompanyBindingForUser(model.DB.WithContext(c.Request.Context()), uid)
+	if err != nil {
+		return nil, common.CompanyAuthUnavailable
+	}
+	if binding == nil || !binding.Enabled {
+		return nil, common.CompanyAccessDenied
+	}
+	subject, err := service.ResolveCompanyChallengeAccess(c.Request.Context(), grant, binding.ProviderUserId)
+	if err != nil {
+		return nil, err
+	}
+	return &companyChallenge{store: store, browser: browser, subject: subject, grant: grant}, nil
+}
+
+func CancelCompanyLoginVerification(c *gin.Context) {
+	setAuthNoStore(c)
+	var req struct {
+		FlowToken string `json:"flow_token"`
+	}
+	if common.DecodeJson(c.Request.Body, &req) != nil || req.FlowToken == "" {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	store, err := service.CompanyStore()
+	if err != nil {
+		companyFailure(c, err, "cancel", 0)
+		return
+	}
+	browser, _ := c.Cookie(companysession.CookieName)
+	if err = store.CancelChallenge(c.Request.Context(), browser, req.FlowToken); err != nil {
+		companyFailure(c, err, "cancel", 0)
+		return
+	}
+	_, err = model.ConsumeAuthFlow(req.FlowToken, model.AuthFlowMatch{Purpose: model.AuthFlowPurposeLoginVerification})
+	if err != nil && !errors.Is(err, model.ErrAuthFlowConsumed) && !errors.Is(err, model.ErrAuthFlowExpired) && !errors.Is(err, model.ErrAuthFlowInvalid) {
+		companyFailure(c, common.CompanyAuthUnavailable, "cancel", 0)
+		return
+	}
+	common.ApiSuccess(c, nil)
+}
+
+func finishLoginVerification(c *gin.Context, flowToken string, verification *service.LoginVerification, method string, pending *companyChallenge) {
+	bundle, migration, err := service.CompleteLoginVerification(flowToken, verification, method, c.ClientIP(), c.Request.UserAgent())
+	if err != nil {
+		writeSecurityOperationError(c, err)
+		return
+	}
+	if pending == nil {
+		completeVerifiedLoginResponse(c, bundle, method, migration)
+		return
+	}
+	uid := verification.State.UserID
+	user, err := model.GetSelfUserById(uid)
+	if err == nil {
+		err = pending.store.FinishChallenge(c.Request.Context(), pending.browser, flowToken, bundle.Session.SID, uid, bundle.Session.ExpiresAt, pending.grant)
+	}
+	if err != nil {
+		_, _ = model.RevokeUserSession(uid, bundle.Session.SID, "company_attach_failed")
+		companyFailure(c, err, "challenge_attach", uid)
+		return
+	}
+	c.Set("login_verification_method", method)
+	writeVerifiedLogin(c, user, bundle, &pending.subject)
 }

@@ -23,6 +23,7 @@ import {
   Outlet,
   redirect,
   useNavigate,
+  useRouter,
 } from '@tanstack/react-router'
 import { TanStackRouterDevtools } from '@tanstack/react-router-devtools'
 import { useEffect } from 'react'
@@ -38,6 +39,7 @@ import { useSystemConfig } from '@/hooks/use-system-config'
 import {
   bootstrapAuthentication,
   clearAuthenticatedClientState,
+  companyAccessSignature,
   clearAuthentication,
 } from '@/lib/auth-session'
 import { subscribeAuthSessionEvents } from '@/lib/auth-session-sync'
@@ -47,6 +49,7 @@ import { useAuthStore } from '@/stores/auth-store'
 function RootComponent() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const router = useRouter()
 
   // Load system configuration (logo, system name, etc.) from backend
   useSystemConfig({ autoLoad: true })
@@ -63,11 +66,16 @@ function RootComponent() {
       useAuthStore.subscribe((state, previousState) => {
         const sid = state.auth.session?.sid
         const previousSID = previousState.auth.session?.sid
-        if (sid !== previousSID) {
+        const scope = companyAccessSignature(sid, state.auth.user)
+        if (
+          scope !== companyAccessSignature(previousSID, previousState.auth.user)
+        ) {
+          void queryClient.cancelQueries()
           queryClient.clear()
+          if (sid && sid === previousSID) void router.invalidate()
         }
       }),
-    [queryClient]
+    [queryClient, router]
   )
 
   useEffect(

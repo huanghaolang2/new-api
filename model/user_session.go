@@ -795,6 +795,41 @@ func revokeUserSessions(userID int, excludedSID, reason string) (int64, error) {
 	}
 }
 
+// ProveUserSessionRefresh reads the authoritative digests before company
+// UserInfo is contacted. A cached session deliberately excludes these
+// digests. After authorization succeeds RotateUserSessionRefresh still does
+// the compare-and-swap against current state.
+func ProveUserSessionRefresh(sid, presented, next string, now int64, grace time.Duration) (*UserSession, error) {
+	s, err := GetUserSessionBySID(sid)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrUserSessionRefreshInvalid
+	}
+	if err != nil {
+		return nil, err
+	}
+	if s.Status != UserSessionStatusActive || s.RevokedAt != 0 || s.ExpiresAt <= now {
+		return nil, ErrUserSessionInactive
+	}
+	currentMatch := hmac.Equal([]byte(s.RefreshHash), []byte(presented))
+	if currentMatch {
+		return s, nil
+	}
+	previousMatch := s.PreviousRefreshHash != "" && hmac.Equal([]byte(s.PreviousRefreshHash), []byte(presented))
+	if !previousMatch {
+		return nil, ErrUserSessionRefreshInvalid
+	}
+	if now <= s.PreviousValidUntil && hmac.Equal([]byte(s.RefreshHash), []byte(next)) {
+		return s, nil
+	}
+	if now > s.PreviousValidUntil {
+		_, err = RotateUserSessionRefresh(s.UserID, sid, presented, next, now, grace)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return nil, ErrUserSessionRefreshInvalid
+}
+
 func DeleteExpiredUserSessions(now int64) error {
 	if now <= 0 {
 		now = time.Now().Unix()

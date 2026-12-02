@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -22,6 +23,22 @@ func RefreshAuth(c *gin.Context) {
 		writeAuthSessionError(c, service.ErrRefreshTokenInvalid)
 		return
 	}
+	identity, err := service.ProveRefreshIdentity(rawRefreshToken, c.GetHeader("X-Auth-Session"))
+	if err != nil {
+		if errors.Is(err, service.ErrRefreshTokenInvalid) || errors.Is(err, service.ErrLoginSessionRevoked) {
+			service.ClearRefreshCookie(c)
+		}
+		writeAuthSessionError(c, err)
+		return
+	}
+	subject, err := service.ResolveCompanyAccess(c, identity)
+	if err != nil {
+		if errors.Is(err, common.CompanySessionInvalid) || errors.Is(err, common.CompanyRefreshUncertain) {
+			service.ClearRefreshCookie(c)
+		}
+		companyFailure(c, err, "refresh", identity.UserID)
+		return
+	}
 	bundle, user, err := service.RefreshLoginSession(rawRefreshToken, c.GetHeader("X-Auth-Session"), c.ClientIP(), c.Request.UserAgent())
 	if err != nil {
 		if errors.Is(err, service.ErrRefreshTokenInvalid) || errors.Is(err, service.ErrLoginSessionRevoked) {
@@ -38,7 +55,7 @@ func RefreshAuth(c *gin.Context) {
 			"access_token":      bundle.AccessToken,
 			"token_type":        bundle.TokenType,
 			"access_expires_at": bundle.AccessExpiresAt,
-			"user":              buildSelfUserData(user),
+			"user":              projectDashboardUser(user, user.Role, subject),
 			"session":           bundle.Session,
 		},
 	})
@@ -64,6 +81,10 @@ func AuthLogout(c *gin.Context) {
 				writeAuthSessionError(c, err)
 				return
 			}
+			if err := clearRevokedCompanyGrant(c, identity.SessionID); err != nil {
+				companyFailure(c, err, "logout", identity.UserID)
+				return
+			}
 			cookieCleared := false
 			if cookieErr == nil && hasCookieSID && cookieSID == identity.SessionID {
 				if err := service.RevokeByRefreshToken(rawRefreshToken, identity.SessionID, "logout"); err != nil {
@@ -86,8 +107,13 @@ func AuthLogout(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": true, "message": ""})
 		return
 	}
-	if err := service.RevokeByRefreshToken(rawRefreshToken, expectedSID, "logout"); err != nil {
+	revokedSID, err := service.RevokePresentedRefresh(rawRefreshToken, expectedSID, "logout")
+	if err != nil {
 		writeAuthSessionError(c, err)
+		return
+	}
+	if err := clearRevokedCompanyGrant(c, revokedSID); err != nil {
+		companyFailure(c, err, "logout", 0)
 		return
 	}
 	service.ClearRefreshCookie(c)
@@ -199,4 +225,28 @@ func dashboardBearer(header string) (string, bool) {
 		return "", false
 	}
 	return parts[1], true
+}
+
+func clearRevokedCompanyGrant(c *gin.Context, sid string) error {
+	if sid == "" {
+		return nil
+	}
+	s, err := model.GetUserSessionBySID(sid)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return common.CompanyAuthUnavailable
+	}
+	if s.LoginMethod != "oauth:"+common.CompanyProviderSlug {
+		return nil
+	}
+	if s.RevokedAt == 0 && s.Status == model.UserSessionStatusActive && s.ExpiresAt > time.Now().Unix() {
+		return common.CompanySessionInvalid
+	}
+	store, err := service.CompanyStore()
+	if err != nil {
+		return err
+	}
+	return store.Revoke(c.Request.Context(), sid)
 }

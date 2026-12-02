@@ -120,6 +120,7 @@ import {
   parseChannelConnectionInfo,
   type ChannelConnectionInfo,
 } from '@/lib/channel-connection-info'
+import { isCompanyUser } from '@/lib/company-access'
 import { handleServerError } from '@/lib/handle-server-error'
 import { resolveLocalizedText } from '@/lib/localized-text'
 import { ROLE } from '@/lib/roles'
@@ -468,7 +469,8 @@ export function ChannelMutateDrawer({
     ADMIN_PERMISSION_RESOURCES.TASK_PLUGIN,
     ADMIN_PERMISSION_ACTIONS.BIND
   )
-  const canRevealChannelKey = currentUser?.role === ROLE.SUPER_ADMIN
+  const company = isCompanyUser(currentUser)
+  const canRevealChannelKey = !company && currentUser?.role === ROLE.SUPER_ADMIN
   const [isCodexCredentialRefreshing, setIsCodexCredentialRefreshing] =
     useState(false)
   const initialModelsRef = useRef<string[]>([])
@@ -825,6 +827,8 @@ export function ChannelMutateDrawer({
   const taskPluginOptionsQuery = useQuery({
     queryKey: ['task-plugin-options'],
     queryFn: async () => requireServerSuccess(await getTaskPluginOptions()),
+    select: (options) =>
+      company ? options.filter((option) => option.login === true) : options,
     enabled: open && canBindTaskPlugin,
     meta: { errorToast: false },
   })
@@ -2947,7 +2951,7 @@ export function ChannelMutateDrawer({
           )}
         />
 
-        {canBindTaskPlugin && (
+        {!company && canBindTaskPlugin && (
           <FormField
             control={form.control}
             name='request_plugins'
@@ -3309,7 +3313,8 @@ export function ChannelMutateDrawer({
       <ChannelModelsSection>
         <div className='space-y-5'>
           <div className='border-border/60 bg-muted/10 rounded-lg border p-4'>
-            {currentType === CHANNEL_TYPE_NEW_API &&
+            {!company &&
+              currentType === CHANNEL_TYPE_NEW_API &&
               canBindTaskPlugin &&
               taskPluginOptionsQuery.isSuccess &&
               !showProviderPicker && (
@@ -3406,7 +3411,8 @@ export function ChannelMutateDrawer({
                         : t('Set up model redirects')}
                     </Button>
                   </div>
-                  {canBindTaskPlugin &&
+                  {!company &&
+                    canBindTaskPlugin &&
                     canHavePluginExtensions &&
                     !showProviderPicker && (
                       <>

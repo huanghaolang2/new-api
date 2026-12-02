@@ -21,6 +21,7 @@ import axios from 'axios'
 import { t } from 'i18next'
 
 import { publishAuthSessionEvent } from '@/lib/auth-session-sync'
+import { isCompanyUser } from '@/lib/company-access'
 import { hasSessionHint } from '@/lib/session-hint'
 import {
   useAuthStore,
@@ -33,6 +34,7 @@ import {
 export type RefreshOutcome =
   | { kind: 'authenticated'; bundle: AuthBundle }
   | { kind: 'anonymous' }
+  | { kind: 'forbidden' }
   | { kind: 'transient_error'; error: unknown }
   | { kind: 'out_of_sync'; code?: string }
 
@@ -48,6 +50,7 @@ export interface AuthRefreshRuntime {
   parseBundle: (value: unknown) => AuthBundle | null
   acceptBundle: (bundle: AuthBundle) => void
   clear: (synchronizeTabs: boolean, bootstrapState?: AuthBootstrapState) => void
+  restrictCompany?: () => void
   markTransient: () => void
   wait: (delay: number) => Promise<void>
   isCurrent?: () => boolean
@@ -79,6 +82,86 @@ const authClient = axios.create({
 const refreshRaceDelays = [80, 200, 500] as const
 let refreshPromise: Promise<RefreshOutcome> | null = null
 let authEpoch = 0
+
+export function companyAccessSignature(
+  sid: string | undefined,
+  user: AuthUser | null
+): string {
+  const capabilities = user?.permissions?.company_access
+  return JSON.stringify([
+    sid,
+    user?.id,
+    capabilities && [...capabilities].sort(),
+  ])
+}
+
+// A request issued before a change of account or grants cannot publish data
+// after the same account/permission set is selected again.
+let accessEpoch = 0
+useAuthStore.subscribe(({ auth }, { auth: previous }) => {
+  if (
+    companyAccessSignature(auth.session?.sid, auth.user) !==
+    companyAccessSignature(previous.session?.sid, previous.user)
+  ) {
+    accessEpoch++
+  }
+})
+
+export function dashboardAccessEpoch(): number {
+  return accessEpoch
+}
+
+export function restrictCompanyAccess(): void {
+  const { auth } = useAuthStore.getState()
+  if (!auth.user || !isCompanyUser(auth.user)) return
+  authEpoch++
+  auth.setUser({
+    id: auth.user.id,
+    username: auth.user.username,
+    role: auth.user.role,
+    permissions: { company_access: [] },
+  })
+}
+
+// Concurrent denials share a single profile lookup for the current scope.
+let companyScopeLookup: { epoch: number; result: Promise<void> } | undefined
+export function syncCompanyAccess(
+  readSelf: () => Promise<{ data: unknown }>
+): Promise<void> {
+  const { auth } = useAuthStore.getState()
+  const epoch = accessEpoch
+  if (!auth.user || !isCompanyUser(auth.user) || !auth.session) {
+    return Promise.resolve()
+  }
+  if (companyScopeLookup?.epoch === epoch) return companyScopeLookup.result
+  const userId = auth.user.id
+  const result = readSelf()
+    .then(({ data }) => {
+      if (epoch !== accessEpoch) return
+      if (
+        isRecord(data) &&
+        data.success === true &&
+        isAuthUser(data.data) &&
+        data.data.id === userId &&
+        Array.isArray(data.data.permissions?.company_access)
+      ) {
+        authEpoch++
+        useAuthStore.getState().auth.setUser(data.data)
+      } else {
+        restrictCompanyAccess()
+      }
+    })
+    .catch(async (error: unknown) => {
+      if (epoch !== accessEpoch || !axios.isAxiosError(error)) return
+      if (error.response?.status === 403) restrictCompanyAccess()
+      if (error.response?.status === 401) await refreshAuthentication()
+    })
+    .finally(() => {
+      if (companyScopeLookup?.epoch === epoch) companyScopeLookup = undefined
+    })
+  companyScopeLookup = { epoch, result }
+  return result
+}
 
 class AuthRefreshSupersededError extends Error {
   constructor() {
@@ -133,7 +216,9 @@ export function isAuthBundle(value: unknown): value is AuthBundle {
   return (
     hasValidTokenFields(value) &&
     isAuthUser(value.user) &&
-    isLoginSession(value.session)
+    isLoginSession(value.session) &&
+    (value.session.login_method !== 'oauth:company' ||
+      Array.isArray(value.user.permissions?.company_access))
   )
 }
 
@@ -250,6 +335,11 @@ export function createRefreshRunner(
       return { kind: 'out_of_sync', code }
     }
 
+    if (response.status === 403 && runtime.restrictCompany) {
+      runtime.restrictCompany()
+      return { kind: 'forbidden' }
+    }
+
     if (response.status === 401) {
       runtime.clear(true)
       return { kind: 'anonymous' }
@@ -299,6 +389,9 @@ function runRefresh(refreshEpoch: number): Promise<RefreshOutcome> {
   return createRefreshRunner({
     request: requestRefresh,
     getExpectedSID: () => useAuthStore.getState().auth.session?.sid,
+    restrictCompany: isCompanyUser(useAuthStore.getState().auth.user)
+      ? restrictCompanyAccess
+      : undefined,
     parseBundle: (value) => (isAuthBundle(value) ? value : null),
     acceptBundle: (bundle) => applyAuthBundle(bundle, false),
     clear: (synchronizeTabs, bootstrapState) => {

@@ -28,6 +28,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { CompanyAccess } from '@/lib/company-access'
 import { useAuthStore } from '@/stores/auth-store'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
@@ -238,4 +239,19 @@ describe('overview setup guide', () => {
       screen.queryByRole('button', { name: 'Setup guide' })
     ).not.toBeInTheDocument()
   })
+})
+
+it('shows personal usage and hides operational entries for company administrators', async () => {
+  useAuthStore.getState().auth.setUser({
+    id: 24,
+    username: 'operator',
+    role: 1,
+    permissions: {
+      company_access: [CompanyAccess.PersonalRead, CompanyAccess.KeyIssue],
+    },
+  })
+  await renderOverview()
+  expect(screen.queryByText('Channels')).not.toBeInTheDocument()
+  expect(screen.queryByText('Create API Key')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /API Keys/i })).toBeVisible()
 })

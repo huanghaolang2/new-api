@@ -28,7 +28,7 @@ import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 
 import { useDeleteProvider } from '../hooks/use-custom-oauth-mutations'
-import type { CustomOAuthProvider } from '../types'
+import { OAuthAuthStyle, type CustomOAuthProvider } from '../types'
 
 type ProviderTableProps = {
   providers: CustomOAuthProvider[]
@@ -127,7 +127,11 @@ export function ProviderTable(props: ProviderTableProps) {
                 deleteLabel={t('Delete')}
                 menuLabel={t('Open menu')}
                 onEdit={() => props.onEdit(provider)}
-                onDelete={() => setDeleteTarget(provider)}
+                onDelete={
+                  provider.auth_style === OAuthAuthStyle.CompanyPublicPKCE
+                    ? undefined
+                    : () => setDeleteTarget(provider)
+                }
               />
             ),
           },

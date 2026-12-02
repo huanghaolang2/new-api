@@ -38,10 +38,17 @@ import {
 } from '@/components/ui/popover'
 import { useApiInfo } from '@/features/dashboard/hooks/use-status-data'
 import { useStatus } from '@/hooks/use-status'
+import { useIsCompanyUser } from '@/lib/admin-permissions'
+import { CompanyAccess, hasCompanyAccess } from '@/lib/company-access'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { useApiKeys } from './api-keys-provider'
+import { CompanyKeyIssue } from './company-key-issue'
+import { CompanyKeyManager } from './company-key-manager'
 
 export function ApiKeysPrimaryButtons() {
+  const company = useIsCompanyUser()
+  const user = useAuthStore((s) => s.auth.user)
   const { t } = useTranslation()
   const { setOpen } = useApiKeys()
   const { status, loading } = useStatus()
@@ -112,10 +119,21 @@ export function ApiKeysPrimaryButtons() {
           )}
         </PopoverContent>
       </Popover>
-      <Button size='sm' onClick={() => setOpen('create')}>
-        <Plus className='h-4 w-4' />
-        {t('Create API Key')}
-      </Button>
+      {user && hasCompanyAccess(user, CompanyAccess.KeyIssue) && (
+        <>
+          <CompanyKeyManager actorId={user.id} />
+          <CompanyKeyIssue
+            actorId={user.id}
+            recipient={{ id: 'self', name: user.display_name || user.username }}
+          />
+        </>
+      )}
+      {!company && (
+        <Button size='sm' onClick={() => setOpen('create')}>
+          <Plus className='h-4 w-4' />
+          {t('Create API Key')}
+        </Button>
+      )}
     </div>
   )
 }

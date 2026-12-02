@@ -32,6 +32,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { pricingOptions } from '@/features/model-pricing/pricing'
 import { api } from '@/lib/api'
+import { CompanyAccess } from '@/lib/company-access'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { DataTableRowActions } from '../components/data-table-row-actions'
@@ -663,4 +664,17 @@ describe('metadata editing', () => {
     )
     client.clear()
   })
+})
+
+it('the model directory rejects a company key issuer', async () => {
+  useAuthStore.getState().auth.setUser({
+    id: 3,
+    username: 'operator',
+    role: 1,
+    permissions: {
+      company_access: [CompanyAccess.PersonalRead, CompanyAccess.KeyIssue],
+    },
+  })
+  const { Route } = await import('@/routes/_authenticated/models/index')
+  expect(() => Route.options.beforeLoad?.({} as never)).toThrow()
 })

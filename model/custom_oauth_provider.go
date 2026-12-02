@@ -72,6 +72,23 @@ func (CustomOAuthProvider) TableName() string {
 	return "custom_oauth_providers"
 }
 
+func (p *CustomOAuthProvider) IsCompanyOIDC() bool {
+	return p != nil && p.AuthStyle == common.AuthStyleCompanyPublicPKCE &&
+		p.Slug == common.CompanyProviderSlug && p.ClientId == common.CompanyClientID &&
+		p.WellKnown == common.CompanyIssuer+"/.well-known/openid-configuration"
+}
+
+func requireMutableOAuthBinding(tx *gorm.DB, providerID int) error {
+	var count int64
+	if err := tx.Model(&CustomOAuthProvider{}).Where("id = ? AND auth_style = ?", providerID, common.AuthStyleCompanyPublicPKCE).Count(&count).Error; err != nil {
+		return err
+	}
+	if count != 0 {
+		return common.CompanyAccessDenied
+	}
+	return nil
+}
+
 // GetAllCustomOAuthProviders returns all custom OAuth providers
 func GetAllCustomOAuthProviders() ([]*CustomOAuthProvider, error) {
 	var providers []*CustomOAuthProvider
@@ -128,6 +145,17 @@ func UpdateCustomOAuthProvider(provider *CustomOAuthProvider) error {
 		return err
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
+		var existing CustomOAuthProvider
+		if err := lockForUpdate(tx).First(&existing, provider.Id).Error; err != nil {
+			return err
+		}
+		if existing.AuthStyle == common.AuthStyleCompanyPublicPKCE || provider.AuthStyle == common.AuthStyleCompanyPublicPKCE {
+			allowed := existing
+			allowed.Enabled = provider.Enabled
+			if !existing.IsCompanyOIDC() || allowed != *provider {
+				return common.CompanyAccessDenied
+			}
+		}
 		if err := tx.Save(provider).Error; err != nil {
 			return err
 		}
@@ -139,6 +167,9 @@ func UpdateCustomOAuthProvider(provider *CustomOAuthProvider) error {
 // sync topic bump in the same transaction.
 func DeleteCustomOAuthProvider(id int) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := requireMutableOAuthBinding(tx, id); err != nil {
+			return err
+		}
 		// First, delete all user bindings for this provider
 		if err := tx.Where("provider_id = ?", id).Delete(&UserOAuthBinding{}).Error; err != nil {
 			return err
@@ -188,6 +219,20 @@ func validateCustomOAuthProvider(provider *CustomOAuthProvider) error {
 
 	if provider.ClientId == "" {
 		return errors.New("client ID is required")
+	}
+	if provider.AuthStyle == common.AuthStyleCompanyPublicPKCE {
+		discovery := common.CompanyIssuer + "/.well-known/openid-configuration"
+		if provider.Slug != common.CompanyProviderSlug || provider.ClientId != common.CompanyClientID ||
+			(provider.WellKnown != "" && provider.WellKnown != discovery) || provider.ClientSecret != "" ||
+			provider.AuthorizationEndpoint != "" || provider.TokenEndpoint != "" || provider.UserInfoEndpoint != "" ||
+			provider.AccessPolicy != "" || (provider.UserIdField != "" && provider.UserIdField != "sub") ||
+			(provider.Scopes != "" && provider.Scopes != "openid profile") {
+			return common.CompanyAccessDenied
+		}
+		provider.WellKnown = discovery
+		provider.UserIdField = "sub"
+		provider.Scopes = "openid profile"
+		return nil
 	}
 	if provider.AuthorizationEndpoint == "" {
 		return errors.New("authorization endpoint is required")

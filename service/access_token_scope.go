@@ -81,7 +81,7 @@ var accessTokenStaticResources = []AccessTokenResource{
 		accessTokenView("View all top-up records, subscription plans, and user subscriptions."),
 		accessTokenEdit("Complete top-up orders and manage subscription plans and user subscriptions."),
 	}},
-	{Resource: "model", LabelKey: "Models", group: AccessTokenGroupAdmin, minRole: common.RoleAdminUser, Actions: []authz.ActionDefinition{
+	{Resource: "model", LabelKey: "Models", group: AccessTokenGroupSystem, minRole: common.RoleRootUser, Actions: []authz.ActionDefinition{
 		accessTokenView("View models and vendors, and preview upstream sync."),
 		accessTokenEdit("Edit models and vendors, and sync them from upstream."),
 	}},
@@ -96,7 +96,7 @@ var accessTokenStaticResources = []AccessTokenResource{
 		accessTokenView("View redemption codes."),
 		accessTokenEdit("Create, edit, and delete redemption codes."),
 	}},
-	{Resource: "group", LabelKey: "Groups", group: AccessTokenGroupAdmin, minRole: common.RoleAdminUser, Actions: []authz.ActionDefinition{
+	{Resource: "group", LabelKey: "Groups", group: AccessTokenGroupSystem, minRole: common.RoleRootUser, Actions: []authz.ActionDefinition{
 		accessTokenView("View groups and prefill groups."),
 		accessTokenEdit("Create, edit, and delete prefill groups."),
 	}},

@@ -30,7 +30,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
 import { useOAuthLogin } from '../hooks/use-oauth-login'
-import type { SystemStatus } from '../types'
+import { OAuthLoginMode, type SystemStatus } from '../types'
 
 type OAuthProvidersProps = {
   status: SystemStatus | null
@@ -136,7 +136,10 @@ export function OAuthProviders({
     for (const provider of customProviders) {
       providerButtons.push({
         key: `custom-${provider.slug}`,
-        label: t('Continue with {{name}}', { name: provider.name }),
+        label:
+          provider.login_mode === OAuthLoginMode.Company
+            ? t('Company sign-in')
+            : t('Continue with {{name}}', { name: provider.name }),
         onClick: () => handleCustomOAuthLogin(provider),
       })
     }

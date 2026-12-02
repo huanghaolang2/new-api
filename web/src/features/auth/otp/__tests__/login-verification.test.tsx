@@ -33,6 +33,7 @@ import { useAuthStore, type AuthBundle } from '@/stores/auth-store'
 
 import { useAuthRedirect } from '../../hooks/use-auth-redirect'
 import type { LoginResult } from '../../secure-verification/types'
+import { OAuthLoginMode } from '../../types'
 import { OtpForm } from '../components/otp-form'
 
 const bundle: AuthBundle = {
@@ -213,6 +214,32 @@ it('cancels verification with Escape and returns to sign-in without authenticati
   expect(post).not.toHaveBeenCalled()
   expect(useAuthStore.getState().auth.user).toBeNull()
   expect(useAuthStore.getState().auth.pendingLoginVerification).toBeNull()
+})
+
+it('cancels an explicitly dismissed company challenge on the server before returning to sign-in', async () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true } })
+  const { router } = renderLoginVerification(false, {
+    require_verification: true,
+    flow_token: 'company-flow',
+    expires_at: Math.floor(Date.now() / 1000) + 300,
+    methods: [{ method: '2fa', available: true }],
+    login_mode: OAuthLoginMode.Company,
+  })
+  await userEvent.click(
+    await screen.findByRole('button', {
+      name: 'Primary authentication succeeded',
+    })
+  )
+  await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/sign-in'))
+  expect(post).toHaveBeenCalledWith(
+    '/api/user/login/verify/cancel',
+    { flow_token: 'company-flow' },
+    expect.anything()
+  )
+  expect(useAuthStore.getState().auth.user).toBeNull()
 })
 
 it.each(['unmount', 'account switch'] as const)(

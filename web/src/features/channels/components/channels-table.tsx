@@ -48,6 +48,7 @@ import {
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { hasPermission } from '@/lib/admin-permissions'
+import { isCompanyUser } from '@/lib/company-access'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
@@ -103,16 +104,20 @@ function isDisabledChannelRow(channel: Channel) {
 }
 
 export function ChannelsTable() {
+  const user = useAuthStore((state) => state.auth.user)
+  const company = isCompanyUser(user)
   const { t } = useTranslation()
   const {
-    enableTagMode,
+    enableTagMode: savedTagMode,
     sorting,
     setSorting,
-    batchMode,
+    batchMode: savedBatchMode,
     sensitiveVisible,
     setSensitiveVisible,
     priorityActionContainer,
   } = useChannels()
+  const enableTagMode = !company && savedTagMode
+  const batchMode = !company && savedBatchMode
   const isMobile = useMediaQuery('(max-width: 640px)')
 
   const idSort = sorting[0]?.id === 'id'
@@ -325,12 +330,13 @@ export function ChannelsTable() {
     storageKey: CHANNELS_VIEW_MODE_STORAGE_KEY,
     defaultMode: 'card',
   })
-  const user = useAuthStore((state) => state.auth.user)
+
   const sortField = (sorting[0]?.id ??
     (idSort ? 'id' : 'priority')) as ChannelSortBy
   const sortDesc = sorting[0]?.desc ?? true
   const [reorderEnabled, setReorderEnabled] = useState(false)
   const canReorder =
+    !company &&
     sortField === 'priority' &&
     !enableTagMode &&
     hasPermission(user, 'channel', 'write')
@@ -502,7 +508,8 @@ export function ChannelsTable() {
 
   return (
     <ChannelPriorityContext.Provider value={dragControls}>
-      {priorityActionContainer &&
+      {!company &&
+        priorityActionContainer &&
         createPortal(
           <ChannelPriorityModeToggle
             active={reorderActive}

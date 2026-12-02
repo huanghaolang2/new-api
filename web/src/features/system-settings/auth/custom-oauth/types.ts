@@ -48,7 +48,36 @@ export interface CustomOAuthProvider {
 // Form Schema
 // ============================================================================
 
-export const customOAuthFormSchema = z.object({
+export enum OAuthAuthStyle {
+  Auto = 0,
+  Params = 1,
+  Basic = 2,
+  CompanyPublicPKCE = 3,
+}
+
+export const companyProviderPreset = {
+  name: 'Company sign-in',
+  slug: 'company',
+  icon: 'openid',
+  enabled: true,
+  client_id: 'ai-gateway',
+  client_secret: '',
+  authorization_endpoint: '',
+  token_endpoint: '',
+  user_info_endpoint: '',
+  scopes: 'openid profile',
+  user_id_field: 'sub',
+  username_field: '',
+  display_name_field: 'name',
+  email_field: '',
+  well_known:
+    'https://ai.chuangyedaosheng.com/identity/oidc/.well-known/openid-configuration',
+  auth_style: OAuthAuthStyle.CompanyPublicPKCE,
+  access_policy: '',
+  access_denied_message: '',
+} satisfies Omit<CustomOAuthProvider, 'id'>
+
+const providerFields = z.object({
   name: z.string().min(1, 'Name is required'),
   slug: z
     .string()
@@ -61,23 +90,44 @@ export const customOAuthFormSchema = z.object({
   enabled: z.boolean().default(true),
   client_id: z.string().min(1, 'Client ID is required'),
   client_secret: z.string().optional().default(''),
-  authorization_endpoint: z
-    .string()
-    .min(1, 'Authorization endpoint is required'),
-  token_endpoint: z.string().min(1, 'Token endpoint is required'),
-  user_info_endpoint: z.string().min(1, 'User info endpoint is required'),
+  authorization_endpoint: z.string(),
+  token_endpoint: z.string(),
+  user_info_endpoint: z.string(),
   scopes: z.string().optional().default(''),
   user_id_field: z.string().min(1, 'User ID field is required'),
   username_field: z.string().optional().default(''),
   display_name_field: z.string().optional().default(''),
   email_field: z.string().optional().default(''),
   well_known: z.string().optional().default(''),
-  auth_style: z.number().int().min(0).max(2).default(0),
+  auth_style: z.enum(OAuthAuthStyle).default(OAuthAuthStyle.Auto),
   access_policy: z.string().optional().default(''),
   access_denied_message: z.string().optional().default(''),
 })
 
-export type CustomOAuthFormValues = z.infer<typeof customOAuthFormSchema>
+export type CustomOAuthFormValues = z.infer<typeof providerFields>
+
+export function customOAuthFormSchema(isEditing: boolean) {
+  return providerFields.superRefine((values, ctx) => {
+    if (values.auth_style === OAuthAuthStyle.CompanyPublicPKCE) return
+    const required = {
+      authorization_endpoint: 'Authorization endpoint is required',
+      token_endpoint: 'Token endpoint is required',
+      user_info_endpoint: 'User info endpoint is required',
+    } as const
+    for (const [key, message] of Object.entries(required)) {
+      if (!values[key as keyof typeof required].trim()) {
+        ctx.addIssue({ code: 'custom', path: [key], message })
+      }
+    }
+    if (!isEditing && !values.client_secret.trim()) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['client_secret'],
+        message: 'Required',
+      })
+    }
+  })
+}
 
 // ============================================================================
 // OIDC Discovery

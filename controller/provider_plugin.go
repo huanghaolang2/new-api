@@ -36,7 +36,11 @@ func pluginLoginIdentity(c *gin.Context) (service.PluginLoginIdentity, bool) {
 		writeSecurityOperationError(c, service.ErrAuthTokenInvalid)
 		return service.PluginLoginIdentity{}, false
 	}
-	return service.PluginLoginIdentity{UserID: identity.UserID, SessionID: identity.SessionID}, true
+	login := service.PluginLoginIdentity{UserID: identity.UserID, SessionID: identity.SessionID, VerifiedIdentity: identity}
+	if middleware.CompanyConsoleSubject(c) != nil {
+		login.CompanySession = identity
+	}
+	return login, true
 }
 
 func pluginLoginChannelID(c *gin.Context) (int, bool) {

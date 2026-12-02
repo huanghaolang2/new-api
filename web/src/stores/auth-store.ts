@@ -20,8 +20,10 @@ import { create } from 'zustand'
 
 import type { LoginChallenge } from '@/features/auth/secure-verification/types'
 import type { AdminCapabilities } from '@/lib/admin-permissions'
+import type { CompanyAccess } from '@/lib/company-access'
 
 export type UserPermissions = {
+  company_access?: CompanyAccess[]
   sidebar_settings?: boolean
   sidebar_modules?: Record<string, unknown>
   admin_permissions?: AdminCapabilities

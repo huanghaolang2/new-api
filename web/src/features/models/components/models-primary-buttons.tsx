@@ -29,12 +29,14 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { useCanEditModelPricing } from '@/features/model-pricing/api'
+import { useIsCompanyUser } from '@/lib/admin-permissions'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { useModels } from './models-provider'
 
 export function ModelsPrimaryButtons() {
+  const company = useIsCompanyUser()
   const { t } = useTranslation()
   const { setOpen, setCurrentRow } = useModels()
   const canPrice = useCanEditModelPricing()
@@ -62,9 +64,11 @@ export function ModelsPrimaryButtons() {
 
   return (
     <div className='flex flex-wrap items-center gap-2'>
-      <Button onClick={handleSync} variant='outline' size='sm'>
-        {t('Sync metadata')}
-      </Button>
+      {!company && (
+        <Button onClick={handleSync} variant='outline' size='sm'>
+          {t('Sync metadata')}
+        </Button>
+      )}
       {canPrice && (
         <Button
           onClick={() => setOpen('price-sync')}
@@ -90,32 +94,34 @@ export function ModelsPrimaryButtons() {
       </Button>
 
       {/* More Actions */}
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button variant='outline' size='sm' aria-label={t('Open menu')} />
-          }
-        >
-          <MoreHorizontal className='h-4 w-4' />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align='end' className='w-56'>
-          <DropdownMenuItem onClick={handleMissingModels}>
-            {t('Missing Models')}
-            <DropdownMenuShortcut>
-              <AlertCircle className='h-4 w-4' />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
+      {!company && (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button variant='outline' size='sm' aria-label={t('Open menu')} />
+            }
+          >
+            <MoreHorizontal className='h-4 w-4' />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align='end' className='w-56'>
+            <DropdownMenuItem onClick={handleMissingModels}>
+              {t('Missing Models')}
+              <DropdownMenuShortcut>
+                <AlertCircle className='h-4 w-4' />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
 
-          <DropdownMenuSeparator />
+            <DropdownMenuSeparator />
 
-          <DropdownMenuItem onClick={handlePrefillGroups}>
-            {t('Prefill Groups')}
-            <DropdownMenuShortcut>
-              <List className='h-4 w-4' />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+            <DropdownMenuItem onClick={handlePrefillGroups}>
+              {t('Prefill Groups')}
+              <DropdownMenuShortcut>
+                <List className='h-4 w-4' />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </div>
   )
 }

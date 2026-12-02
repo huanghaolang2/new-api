@@ -15,7 +15,7 @@ func Can(userID int, systemRole int, permission Permission) bool {
 	if slices.ContainsFunc(roles, isSuperuserRole) {
 		return true
 	}
-	if !isKnownPermission(permission) {
+	if permission.Resource == ResourceChannel || permission == TaskPluginBind || !isKnownPermission(permission) {
 		return false
 	}
 

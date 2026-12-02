@@ -69,7 +69,7 @@ func setupManageUserTestDB(t *testing.T) *gorm.DB {
 			}
 		}
 	})
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.AuthFlow{}, &model.TwoFA{}, &model.PasskeyCredential{}, &model.UserAccessToken{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.AuthFlow{}, &model.TwoFA{}, &model.PasskeyCredential{}, &model.UserAccessToken{}, &model.UserOAuthBinding{}, &model.CustomOAuthProvider{}))
 	require.NoError(t, logDB.AutoMigrate(&model.Log{}, &model.AuditLog{}))
 	versionQuery := "SELECT version()"
 	if dialect == "sqlite" {
@@ -721,6 +721,64 @@ func TestUpdateUserSettingKeepsWhatTheRequestLeavesOut(t *testing.T) {
 			assert.Contains(t, recorder.Body.String(), fmt.Sprintf(`"success":%t`, tc.wantSuccess))
 			require.NoError(t, db.First(&user, user.Id).Error)
 			assert.Equal(t, tc.want, user.GetSetting())
+		})
+	}
+}
+
+func TestLocalAdminPreservesEmployeeGroup(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	target := model.User{Username: "managed-group", Group: "engineering", AffCode: "managedgroup", Role: common.RoleCommonUser, Status: common.UserStatusEnabled}
+	require.NoError(t, db.Create(&target).Error)
+	for _, tc := range []struct {
+		group  string
+		status int
+	}{{"", 200}, {"engineering", 200}, {"foreign", 403}} {
+		body := map[string]any{"id": target.Id, "username": target.Username, "display_name": "Employee"}
+		if tc.group != "" {
+			body["group"] = tc.group
+		}
+		c, w := newAuthenticatedContext(t, http.MethodPut, "/api/user/", body, 77)
+		c.Set("role", common.RoleAdminUser)
+		UpdateUser(c)
+		require.Equal(t, tc.status, w.Code, w.Body.String())
+		require.Equal(t, tc.status == 200, decodeAPIResponse(t, w).Success)
+		var stored model.User
+		require.NoError(t, db.First(&stored, target.Id).Error)
+		assert.Equal(t, "engineering", stored.Group)
+	}
+}
+
+func TestSubscriptionGroupRequiresRootMatrix(t *testing.T) {
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			dsn := os.Getenv(dialect.env)
+			if dialect.env != "" && dsn == "" {
+				t.Skip("test database is not configured")
+			}
+			db := modelManagementDB(t, dialect.kind, dsn)
+			require.NoError(t, db.AutoMigrate(&model.SubscriptionPlan{}, &model.UserSubscription{}))
+			user := model.User{Username: "subscription-employee", Group: "default", AffCode: "sub-employee", Status: common.UserStatusEnabled}
+			require.NoError(t, db.Create(&user).Error)
+			plan := model.SubscriptionPlan{Title: "group change", DurationUnit: model.SubscriptionDurationMonth, DurationValue: 1, UpgradeGroup: "pro", Enabled: true}
+			require.NoError(t, db.Create(&plan).Error)
+			model.InvalidateSubscriptionPlanCache(plan.Id)
+			_, err := model.AdminBindSubscription(user.Id, plan.Id, "", common.RoleAdminUser)
+			require.ErrorIs(t, err, model.ErrGroupChangeForbidden)
+			_, err = model.AdminBindSubscription(user.Id, plan.Id, "", common.RoleRootUser)
+			require.NoError(t, err)
+			var sub model.UserSubscription
+			require.NoError(t, db.Where("user_id = ?", user.Id).Take(&sub).Error)
+			_, err = model.AdminInvalidateUserSubscription(sub.Id, common.RoleAdminUser)
+			require.ErrorIs(t, err, model.ErrGroupChangeForbidden)
+			_, err = model.AdminDeleteUserSubscription(sub.Id, common.RoleAdminUser)
+			require.ErrorIs(t, err, model.ErrGroupChangeForbidden)
+			var current model.User
+			require.NoError(t, db.First(&current, user.Id).Error)
+			assert.Equal(t, "pro", current.Group)
+			_, err = model.AdminInvalidateUserSubscription(sub.Id, common.RoleRootUser)
+			require.NoError(t, err)
+			require.NoError(t, db.First(&current, user.Id).Error)
+			assert.Equal(t, "default", current.Group)
 		})
 	}
 }

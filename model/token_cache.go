@@ -35,6 +35,10 @@ func getTokenCacheFenceKey(key string) string {
 	return fmt.Sprintf("token:fence:{%s}", getTokenCacheKey(key))
 }
 
+func getTokenCacheFillKey(key string) string {
+	return fmt.Sprintf("token:fill:{%s}", getTokenCacheKey(key))
+}
+
 func tokenCacheTTLSeconds() int {
 	ttl := common.RedisKeyCacheSeconds()
 	if ttl <= 0 {
@@ -43,12 +47,44 @@ func tokenCacheTTLSeconds() int {
 	return ttl
 }
 
-// tokenCacheFenceSeconds must outlive a token mutation's database write plus
-// any in-flight reader's DB-read-to-cache-init gap. The fence is not deleted
-// after commit; it expires naturally so a reader holding a pre-mutation
-// snapshot cannot publish it right after the mutation cleared the cache.
-// While the fence exists readers simply serve the database without caching.
+// Ordinary mutations suppress cache hydration briefly. Revocation also
+// invalidates outstanding read permits after the database commit.
 const tokenCacheFenceSeconds = 10
+
+// acquireTokenCacheFill grants one reader the right to publish the database
+// snapshot it is about to read. A failed or expired permit is a cache miss.
+func acquireTokenCacheFill(key string) (string, error) {
+	if !common.RedisEnabled || key == "" {
+		return "", nil
+	}
+	permit, err := common.GenerateRandomKey(32)
+	if err != nil {
+		return "", err
+	}
+	const script = `
+if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
+if redis.call('SET', KEYS[2], ARGV[1], 'NX', 'EX', ARGV[2]) then return 1 end
+return 0`
+	acquired, err := common.RDB.Eval(context.Background(), script, []string{
+		getTokenCacheFenceKey(key), getTokenCacheFillKey(key),
+	}, permit, tokenCacheFenceSeconds).Int()
+	if err != nil || acquired == 0 {
+		return "", err
+	}
+	return permit, nil
+}
+
+// A failed database read or cache write must leave the next reader free to
+// repair the cache. A slow reader may only release its own unexpired permit.
+func releaseTokenCacheFill(key, permit string) {
+	if permit == "" {
+		return
+	}
+	const script = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0`
+	if err := common.RDB.Eval(context.Background(), script, []string{getTokenCacheFillKey(key)}, permit).Err(); err != nil {
+		common.SysLog(common.LogText("failed to release token cache fill permit: %s", err.Error()))
+	}
+}
 
 // invalidateTokenCacheForMutation is called before a token metadata mutation
 // writes to the database: it raises the fence and drops the cached hash so no
@@ -57,21 +93,21 @@ func invalidateTokenCacheForMutation(key string) error {
 	if !common.RedisEnabled || key == "" {
 		return nil
 	}
-	ctx := context.Background()
-	err := common.RDB.Set(ctx, getTokenCacheFenceKey(key), 1, time.Duration(tokenCacheFenceSeconds)*time.Second).Err()
-	if err != nil {
-		return err
-	}
-	return common.RDB.Del(ctx, getTokenCacheKey(key)).Err()
+	const script = `
+redis.call('SET', KEYS[2], '1', 'EX', ARGV[1])
+return redis.call('DEL', KEYS[1], KEYS[3])`
+	return common.RDB.Eval(context.Background(), script, []string{
+		getTokenCacheKey(key), getTokenCacheFenceKey(key), getTokenCacheFillKey(key),
+	}, tokenCacheFenceSeconds).Err()
 }
 
-// cacheInitToken publishes database metadata when the hash is cold or fails
+// cacheInitTokenWithPermit publishes database metadata when the hash is cold or fails
 // verification. Existing quota counters survive repairs because pre-consume
 // can update Redis before the database catches up; counters that are no
 // longer integers are replaced from the snapshot.
 // Returns 0 when fenced, 1 after initialization, or 2 for an existing hash.
-func cacheInitToken(token Token) (int, error) {
-	if !common.RedisEnabled {
+func cacheInitTokenWithPermit(token Token, permit string) (int, error) {
+	if !common.RedisEnabled || permit == "" {
 		return 0, nil
 	}
 	allowIps := ""
@@ -94,9 +130,10 @@ func cacheInitToken(token Token) (int, error) {
 		return 0, err
 	}
 	const script = `
-if redis.call('EXISTS', KEYS[2]) == 1 then
+if redis.call('GET', KEYS[3]) ~= ARGV[23] or redis.call('EXISTS', KEYS[2]) == 1 then
   return 0
 end
+redis.call('DEL', KEYS[3])
 local exists = redis.call('EXISTS', KEYS[1])
 if exists == 1 and (ARGV[21] ~= 'true' or (redis.call('HGET', KEYS[1], 'CacheMAC') or '') ~= ARGV[22]) then
   redis.call('EXPIRE', KEYS[1], ARGV[18])
@@ -122,7 +159,7 @@ end
 return 1`
 
 	return common.RDB.Eval(context.Background(), script, []string{
-		cacheKey, getTokenCacheFenceKey(token.Key),
+		cacheKey, getTokenCacheFenceKey(token.Key), getTokenCacheFillKey(token.Key),
 	},
 		token.Id, token.UserId, token.Status, token.Name,
 		token.CreatedTime, token.AccessedTime, token.ExpiredTime,
@@ -131,7 +168,7 @@ return 1`
 		token.AutoGroups, token.RemainQuota, token.UsedQuota,
 		strconv.FormatBool(token.AllowUserQuotaQuery),
 		tokenCacheTTLSeconds(),
-		token.CacheExpiresAt, mac, strconv.FormatBool(repair), existing.CacheMAC,
+		token.CacheExpiresAt, mac, strconv.FormatBool(repair), existing.CacheMAC, permit,
 	).Int()
 }
 

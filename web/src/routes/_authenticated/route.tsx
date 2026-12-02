@@ -16,10 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { createFileRoute, redirect } from '@tanstack/react-router'
+import { createFileRoute, redirect, useLocation } from '@tanstack/react-router'
 
 import { AuthenticatedLayout } from '@/components/layout'
-import { resolveAuthentication } from '@/lib/auth-session'
+import { ForbiddenError } from '@/features/errors/forbidden'
+import { canOpenCompanyPage } from '@/lib/admin-permissions'
+import {
+  companyAccessSignature,
+  resolveAuthentication,
+} from '@/lib/auth-session'
 import { useAuthStore } from '@/stores/auth-store'
 
 export const Route = createFileRoute('/_authenticated')({
@@ -38,6 +43,22 @@ export const Route = createFileRoute('/_authenticated')({
         search: { redirect: location.href },
       })
     }
+    if (!canOpenCompanyPage(auth.user, location.pathname)) {
+      throw redirect({ to: '/errors/$error', params: { error: 'forbidden' } })
+    }
   },
-  component: AuthenticatedLayout,
+  component: ProtectedPage,
 })
+
+function ProtectedPage() {
+  const pathname = useLocation({ select: (location) => location.pathname })
+  const allowed = useAuthStore((s) => canOpenCompanyPage(s.auth.user, pathname))
+  const scope = useAuthStore((s) =>
+    companyAccessSignature(s.auth.session?.sid, s.auth.user)
+  )
+  return (
+    <AuthenticatedLayout key={scope}>
+      {allowed ? undefined : <ForbiddenError />}
+    </AuthenticatedLayout>
+  )
+}

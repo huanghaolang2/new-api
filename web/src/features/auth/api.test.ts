@@ -26,8 +26,42 @@ import type { AuthBundle } from '@/stores/auth-store'
 import { executeLogout } from './api'
 import { useOAuthLogin } from './hooks/use-oauth-login'
 import { consumeOAuthLoginRedirect } from './lib/oauth-callback-mode'
+import { OAuthLoginMode } from './types'
 
 afterEach(() => vi.restoreAllMocks())
+
+test('starts a company login with the server URL even when static endpoints are absent', async () => {
+  const url = 'https://identity.example.test/authorize?state=server-owned'
+  const post = vi.spyOn(api, 'post').mockImplementation(async (path) => ({
+    data:
+      path === '/api/oauth/state'
+        ? {
+            success: true,
+            data: { flow_token: 'server-owned', authorization_url: url },
+          }
+        : { success: true },
+  }))
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
+  const { result } = renderHook(() => useOAuthLogin({}, '/keys'))
+  await act(() =>
+    result.current.handleCustomOAuthLogin({
+      id: 1,
+      slug: 'company',
+      name: 'Company',
+      icon: '',
+      client_id: 'ai-gateway',
+      authorization_endpoint: '',
+      scopes: 'openid profile',
+      login_mode: OAuthLoginMode.Company,
+    })
+  )
+  expect(post).toHaveBeenCalledWith(
+    '/api/oauth/state',
+    expect.objectContaining({ provider: 'company', intent: 'login' }),
+    expect.anything()
+  )
+  expect(open).toHaveBeenCalledWith(url, '_self')
+})
 
 test.each([true, false])(
   'starts Telegram OAuth only when configuration is ready: %s',

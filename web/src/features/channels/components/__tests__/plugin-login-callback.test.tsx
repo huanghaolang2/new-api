@@ -22,6 +22,7 @@ import { StrictMode } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { CompanyAccess } from '@/lib/company-access'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -76,38 +77,55 @@ function renderPage() {
   )
 }
 
-test('the callback hides the query, sends it once and tells the login dialog', async () => {
-  const step = {
-    type: 'done',
-    credential: { index: 0, label: 'user@example.com', expires_at: 0 },
+test.each(['local root', 'company operator'])(
+  'the %s callback hides the query, sends it once and tells the login dialog',
+  async (identity) => {
+    if (identity === 'company operator') {
+      useAuthStore.getState().auth.setUser({
+        id: 3,
+        username: 'operator',
+        role: ROLE.USER,
+        permissions: { company_access: [CompanyAccess.KeyIssue] },
+      })
+    }
+    const step = {
+      type: 'done',
+      credential: { index: 0, label: 'user@example.com', expires_at: 0 },
+    }
+    const post = vi.spyOn(api, 'post').mockResolvedValue({
+      data: { success: true, data: { channel_id: 7, step } },
+    })
+    const messages: unknown[] = []
+    listener.addEventListener('message', (event) => messages.push(event.data))
+
+    renderPage()
+
+    expect(window.location.search).toBe('')
+    if (identity === 'company operator') {
+      expect(await screen.findByRole('alert')).toBeVisible()
+      expect(post).not.toHaveBeenCalled()
+      expect(api.get).not.toHaveBeenCalledWith('/api/task_plugin_options')
+      return
+    }
+    expect(window.location.pathname).toBe('/oauth/plugin/acct/callback')
+    expect(await screen.findByText('Logged in')).toBeVisible()
+    expect(screen.getByText('user@example.com')).toBeVisible()
+    expect(screen.getByText('You can close this tab.')).toBeVisible()
+    expect(
+      await screen.findByText('Log in to Account Plugin')
+    ).toBeInTheDocument()
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(post).toHaveBeenCalledWith(
+      '/api/channel/plugin_login/callback',
+      {
+        plugin: 'acct',
+        params: { code: 'abc', state: 'xyz', iss: 'https://vendor.example' },
+      },
+      expect.anything()
+    )
+    await waitFor(() => expect(messages).toEqual([{ channel_id: 7, step }]))
   }
-  const post = vi.spyOn(api, 'post').mockResolvedValue({
-    data: { success: true, data: { channel_id: 7, step } },
-  })
-  const messages: unknown[] = []
-  listener.addEventListener('message', (event) => messages.push(event.data))
-
-  renderPage()
-
-  expect(window.location.search).toBe('')
-  expect(window.location.pathname).toBe('/oauth/plugin/acct/callback')
-  expect(await screen.findByText('Logged in')).toBeVisible()
-  expect(screen.getByText('user@example.com')).toBeVisible()
-  expect(screen.getByText('You can close this tab.')).toBeVisible()
-  expect(
-    await screen.findByText('Log in to Account Plugin')
-  ).toBeInTheDocument()
-  expect(post).toHaveBeenCalledTimes(1)
-  expect(post).toHaveBeenCalledWith(
-    '/api/channel/plugin_login/callback',
-    {
-      plugin: 'acct',
-      params: { code: 'abc', state: 'xyz', iss: 'https://vendor.example' },
-    },
-    expect.anything()
-  )
-  await waitFor(() => expect(messages).toEqual([{ channel_id: 7, step }]))
-})
+)
 
 test('a rejected callback shows the error and tells the dialog of its flow', async () => {
   vi.spyOn(api, 'post').mockResolvedValue({

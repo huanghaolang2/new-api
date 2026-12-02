@@ -1,20 +1,348 @@
 package controller
 
 import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/base64"
+	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/oauth"
+	"github.com/QuantumNous/new-api/oauth/company"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/companysession"
+	"github.com/QuantumNous/new-api/setting/system_setting"
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/go-redis/redis/v8"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/pquerna/otp/totp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+type companyLoginHTTP struct {
+	t *testing.T
+	*gin.Engine
+	key                              *rsa.PrivateKey
+	nonce                            string
+	codes                            []string
+	infoStatus, infoCalls, exchanges int
+}
+
+func newCompanyLoginHTTP(t *testing.T) (*companyLoginHTTP, *model.User) {
+	t.Helper()
+	user, _ := setupSecurityEnrollmentTest(t)
+	redisServer := miniredis.RunT(t)
+	oldRedis, oldClient := common.RedisEnabled, common.RDB
+	common.RedisEnabled = true
+	common.RDB = redis.NewClient(&redis.Options{Addr: redisServer.Addr()})
+	oldProtocol, oldAddress := service.CompanyProtocol, system_setting.ServerAddress
+	t.Cleanup(func() {
+		_ = common.RDB.Close()
+		common.RDB, common.RedisEnabled = oldClient, oldRedis
+		service.CompanyProtocol, system_setting.ServerAddress = oldProtocol, oldAddress
+		oauth.UnregisterCustomProvider(common.CompanyProviderSlug)
+	})
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	f := &companyLoginHTTP{t: t, Engine: gin.New(), key: key, codes: []string{"platform_admin"}, infoStatus: 200}
+	system_setting.ServerAddress = "http://localhost:10666"
+	service.CompanyProtocol = company.NewClient(&http.Client{Transport: f})
+	p := &model.CustomOAuthProvider{Name: "Company", Enabled: true, AuthStyle: common.AuthStyleCompanyPublicPKCE, Slug: common.CompanyProviderSlug, ClientId: common.CompanyClientID, WellKnown: common.CompanyIssuer + "/.well-known/openid-configuration"}
+	require.NoError(t, model.DB.Create(p).Error)
+	require.NoError(t, model.DB.Create(&model.UserOAuthBinding{UserId: user.Id, ProviderId: p.Id, ProviderUserId: "123"}).Error)
+	oauth.RegisterOrUpdateCustomProvider(p)
+	f.POST("/api/oauth/state", GenerateOAuthCode)
+	f.GET("/api/oauth/:provider", HandleOAuth)
+	f.POST("/api/user/login/verify", VerifyLogin)
+	f.POST("/api/user/login/verify/cancel", CancelCompanyLoginVerification)
+	f.POST("/api/user/login/passkey/begin", LoginPasskeyBegin)
+	f.POST("/api/user/login/passkey/finish", LoginPasskeyFinish)
+	f.POST("/api/user/auth/refresh", RefreshAuth)
+	f.POST("/api/user/auth/logout", AuthLogout)
+	f.GET("/api/user/self", middleware.UserAuth(), GetSelf)
+	return f, user
+}
+
+func (f *companyLoginHTTP) RoundTrip(r *http.Request) (*http.Response, error) {
+	now := time.Now().Unix()
+	var data any
+	status := 200
+	base := common.CompanyIssuer
+	switch {
+	case strings.HasSuffix(r.URL.Path, "openid-configuration"):
+		data = map[string]any{"issuer": base, "authorization_endpoint": base + "/authorize", "token_endpoint": base + "/token", "userinfo_endpoint": base + "/userinfo", "jwks_uri": base + "/jwks", "response_types_supported": []string{"code"}, "code_challenge_methods_supported": []string{"S256"}, "token_endpoint_auth_methods_supported": []string{"none"}, "id_token_signing_alg_values_supported": []string{"RS256"}, "scopes_supported": []string{"openid", "profile"}}
+	case strings.HasSuffix(r.URL.Path, "/jwks"):
+		data = map[string]any{"keys": []any{map[string]any{"kty": "RSA", "kid": "key", "use": "sig", "alg": "RS256", "n": base64.RawURLEncoding.EncodeToString(f.key.N.Bytes()), "e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(f.key.E)).Bytes())}}}
+	case strings.HasSuffix(r.URL.Path, "/token"):
+		f.exchanges++
+		token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{"iss": base, "sub": "123", "aud": common.CompanyClientID, "iat": now - 1, "exp": now + 600, "nonce": f.nonce})
+		token.Header["kid"] = "key"
+		raw, err := token.SignedString(f.key)
+		require.NoError(f.t, err)
+		data = map[string]any{"access_token": "access-fixture", "refresh_token": "refresh-fixture", "id_token": raw, "token_type": "Bearer", "scope": "openid profile", "expires_in": 600, "sso_expires_at": now + 3600}
+	case strings.HasSuffix(r.URL.Path, "/userinfo"):
+		f.infoCalls++
+		status = f.infoStatus
+		data = map[string]any{"sub": "123", "user_id": "123", "name": "Test employee", "platform_code": common.CompanyClientID, "resource_codes": f.codes}
+	default:
+		f.t.Fatalf("unexpected company protocol endpoint %s", r.URL.Path)
+	}
+	b, err := common.Marshal(data)
+	require.NoError(f.t, err)
+	return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(string(b)))}, nil
+}
+
+func (f *companyLoginHTTP) request(method, path string, body any, bearer string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+	f.t.Helper()
+	raw, err := common.Marshal(body)
+	require.NoError(f.t, err)
+	req := httptest.NewRequest(method, path, strings.NewReader(string(raw)))
+	req.Header.Set("Content-Type", "application/json")
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	for _, cookie := range cookies {
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+	}
+	w := httptest.NewRecorder()
+	f.ServeHTTP(w, req)
+	return w
+}
+func (f *companyLoginHTTP) start() (string, *http.Cookie) {
+	f.t.Helper()
+	w := f.request("POST", "/api/oauth/state", map[string]string{"provider": "company", "intent": "login"}, "")
+	var body struct {
+		Success bool
+		Data    struct {
+			URL   string `json:"authorization_url"`
+			State string `json:"flow_token"`
+		}
+	}
+	require.NoError(f.t, common.Unmarshal(w.Body.Bytes(), &body))
+	require.True(f.t, body.Success, w.Body.String())
+	u, err := url.Parse(body.Data.URL)
+	require.NoError(f.t, err)
+	f.nonce = u.Query().Get("nonce")
+	for _, cookie := range w.Result().Cookies() {
+		if cookie.Name == companysession.CookieName {
+			return body.Data.State, cookie
+		}
+	}
+	f.t.Fatal("missing company browser cookie")
+	return "", nil
+}
+func (f *companyLoginHTTP) callback(state, bearer string, cookie *http.Cookie) *httptest.ResponseRecorder {
+	return f.request("GET", "/api/oauth/company?code=fixture&state="+url.QueryEscape(state), nil, bearer, cookie)
+}
+
+func TestCompanyLoginSession(t *testing.T) {
+	t.Run("new employee with empty resource list", func(t *testing.T) {
+		f, seed := newCompanyLoginHTTP(t)
+		f.codes = []string{}
+		previous := common.RegisterEnabled
+		common.RegisterEnabled = true
+		t.Cleanup(func() { common.RegisterEnabled = previous })
+		require.NoError(t, model.DB.Where("user_id = ?", seed.Id).Delete(&model.UserOAuthBinding{}).Error)
+		require.NoError(t, model.DB.AutoMigrate(&model.Token{}))
+		state, cookie := f.start()
+		w := f.callback(state, "", cookie)
+		require.Equal(t, 200, w.Code)
+		var result struct {
+			Success bool
+			Data    struct {
+				User struct {
+					ID          int
+					Permissions struct {
+						Access []common.CompanyCapability `json:"company_access"`
+					}
+				}
+			}
+		}
+		require.NoError(t, common.Unmarshal(w.Body.Bytes(), &result))
+		require.True(t, result.Success)
+		require.Positive(t, result.Data.User.ID)
+		assert.NotEqual(t, seed.Id, result.Data.User.ID)
+		assert.Equal(t, []common.CompanyCapability{common.CompanyPersonalRead}, result.Data.User.Permissions.Access)
+		count, err := model.CountUserTokens(result.Data.User.ID)
+		require.NoError(t, err)
+		assert.Zero(t, count)
+	})
+	t.Run("signed login refresh self and cookie-only logout", func(t *testing.T) {
+		f, u := newCompanyLoginHTTP(t)
+		state, browser := f.start()
+		w := f.callback(state, "", browser)
+		var body struct {
+			Success bool
+			Data    struct {
+				AccessToken string `json:"access_token"`
+				User        map[string]any
+				Session     service.LoginSessionView
+			}
+		}
+		require.NoError(t, common.Unmarshal(w.Body.Bytes(), &body))
+		require.True(t, body.Success, w.Body.String())
+		assert.Contains(t, body.Data.User, "quota")
+		assert.Contains(t, body.Data.User, "setting")
+		require.NotEmpty(t, body.Data.AccessToken)
+		var cookie *http.Cookie
+		for _, c := range w.Result().Cookies() {
+			if c.Name == service.RefreshCookieName {
+				cookie = c
+			}
+		}
+		require.NotNil(t, cookie)
+		good := body.Data.AccessToken
+		self := f.request("GET", "/api/user/self", nil, good)
+		assert.Equal(t, 200, self.Code)
+		assert.Contains(t, self.Body.String(), "key_issue")
+		assert.Contains(t, self.Body.String(), `"quota":`)
+		prior := f.infoCalls
+		w = f.request("POST", "/api/user/auth/refresh", nil, "", &http.Cookie{Name: cookie.Name, Value: body.Data.Session.SID + "." + strings.Repeat("x", 64)})
+		assert.Equal(t, 401, w.Code)
+		assert.Equal(t, prior, f.infoCalls)
+		f.infoStatus = 503
+		w = f.request("POST", "/api/user/auth/refresh", nil, "", cookie)
+		assert.Equal(t, 503, w.Code)
+		assert.Empty(t, w.Result().Cookies())
+		f.infoStatus = 200
+		f.codes = []string{"platform_account"}
+		w = f.request("POST", "/api/user/auth/refresh", nil, "", cookie)
+		require.Equal(t, 200, w.Code)
+		assert.Contains(t, w.Body.String(), "personal_read")
+		assert.Contains(t, w.Body.String(), `"quota":`)
+		for _, c := range w.Result().Cookies() {
+			if c.Name == service.RefreshCookieName {
+				cookie = c
+			}
+		}
+		w = f.request("POST", "/api/user/auth/logout", nil, "", cookie)
+		require.Equal(t, 200, w.Code)
+		store, err := service.CompanyStore()
+		require.NoError(t, err)
+		_, err = store.Current(context.Background(), body.Data.Session.SID, u.Id, nil)
+		require.ErrorIs(t, err, common.CompanySessionInvalid)
+	})
+	for _, mode := range []string{"totp", "passkey", "denied", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			f, u := newCompanyLoginHTTP(t)
+			factor := &model.TwoFA{UserId: u.Id, Secret: "JBSWY3DPEHPK3PXP", IsEnabled: true}
+			require.NoError(t, model.DB.Create(factor).Error)
+			key := newSecurityLoginPasskey(t, u.Id)
+			state, browser := f.start()
+			w := f.callback(state, "", browser)
+			var response struct {
+				Success bool
+				Data    service.LoginChallenge
+			}
+			require.NoError(t, common.Unmarshal(w.Body.Bytes(), &response))
+			require.True(t, response.Success, w.Body.String())
+			require.NotEmpty(t, response.Data.FlowToken)
+			require.Empty(t, w.Result().Cookies())
+			flow := response.Data.FlowToken
+			code, err := totp.GenerateCode(factor.Secret, time.Now())
+			require.NoError(t, err)
+			body := map[string]any{"flow_token": flow, "code": code}
+			foreign := f.request("POST", "/api/user/login/verify", body, "", nil)
+			assert.Equal(t, 403, foreign.Code)
+			assert.Empty(t, foreign.Result().Cookies())
+			switch mode {
+			case "cancel":
+				for range 2 {
+					w = f.request("POST", "/api/user/login/verify/cancel", body, "", browser)
+					require.Equal(t, 200, w.Code)
+				}
+				w = f.request("POST", "/api/user/login/verify", body, "", browser)
+				assert.NotContains(t, w.Body.String(), `"success":true`)
+				assert.Empty(t, w.Result().Cookies())
+			case "denied":
+				f.codes = []string{}
+				w = f.request("POST", "/api/user/login/verify", body, "", browser)
+				require.Equal(t, 200, w.Code)
+				assert.NotContains(t, w.Body.String(), "key_issue")
+				assert.NotEmpty(t, w.Result().Cookies())
+			case "totp":
+				w = f.request("POST", "/api/user/login/verify", body, "", browser)
+				require.Equal(t, 200, w.Code)
+				require.Contains(t, w.Body.String(), "key_issue")
+				require.NotEmpty(t, w.Result().Cookies())
+			case "passkey":
+				w = f.request("POST", "/api/user/login/passkey/begin", body, "", browser)
+				var begin struct {
+					Data struct {
+						FlowToken string `json:"flow_token"`
+						Options   struct {
+							PublicKey struct {
+								Challenge string `json:"challenge"`
+							} `json:"publicKey"`
+						}
+					}
+				}
+				require.NoError(t, common.Unmarshal(w.Body.Bytes(), &begin))
+				require.NotEmpty(t, begin.Data.FlowToken, w.Body.String())
+				body["passkey_flow_token"] = begin.Data.FlowToken
+				body["credential"] = securityPasskeyResponse(t, key, begin.Data.Options.PublicKey.Challenge, false, 0, true)
+				w = f.request("POST", "/api/user/login/passkey/finish", body, "", browser)
+				require.Equal(t, 200, w.Code)
+				require.Contains(t, w.Body.String(), "key_issue")
+				require.NotEmpty(t, w.Result().Cookies())
+			}
+		})
+	}
+}
+
+func TestCompanyOAuthRecovery(t *testing.T) {
+	f, _ := newCompanyLoginHTTP(t)
+	state, browser := f.start()
+	w := f.callback(state, "", nil)
+	require.Equal(t, 403, w.Code)
+	assert.Zero(t, f.exchanges)
+	w = f.request("GET", "/api/oauth/company?error=login_required&state="+state, nil, "", browser)
+	var next struct {
+		Data struct {
+			Recovery string `json:"company_recovery"`
+			State    string `json:"flow_token"`
+			URL      string `json:"authorization_url"`
+		}
+	}
+	require.NoError(t, common.Unmarshal(w.Body.Bytes(), &next))
+	require.Equal(t, "reauthorize", next.Data.Recovery)
+	assert.NotEqual(t, state, next.Data.State)
+	old := f.callback(state, "", browser)
+	require.Equal(t, 403, old.Code)
+	assert.Zero(t, f.exchanges)
+	w = f.request("GET", "/api/oauth/company?error=login_required&state="+next.Data.State, nil, "", browser)
+	require.Equal(t, http.StatusUnauthorized, w.Code)
+	assert.Contains(t, w.Body.String(), string(common.CompanySessionInvalid))
+	assert.Zero(t, f.exchanges)
+	state, browser = f.start()
+	w = f.callback(state, "", browser)
+	var signed struct{ Data service.AuthBundle }
+	require.NoError(t, common.Unmarshal(w.Body.Bytes(), &signed))
+	require.NotEmpty(t, signed.Data.AccessToken, w.Body.String())
+	assert.Contains(t, f.callback(state, "", browser).Body.String(), "check_session")
+	assert.Contains(t, f.callback(state, signed.Data.AccessToken, browser).Body.String(), "already_completed")
+	w = f.request("POST", "/api/user/auth/logout", nil, signed.Data.AccessToken)
+	require.Equal(t, 200, w.Code)
+	w = f.callback(state, signed.Data.AccessToken, browser)
+	require.Equal(t, 401, w.Code)
+	assert.Equal(t, 1, f.exchanges)
+}
 
 func TestAuthLogoutRejectsRefreshCookieSessionMismatch(t *testing.T) {
 	previousDB := model.DB

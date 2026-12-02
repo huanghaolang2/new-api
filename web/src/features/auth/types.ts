@@ -210,7 +210,15 @@ export interface CustomOAuthProviderInfo {
   client_id: string
   authorization_endpoint: string
   scopes: string
+  login_mode?: OAuthLoginMode
 }
+
+export enum OAuthLoginMode {
+  Company = 'company_oidc',
+}
+
+export const COMPANY_OAUTH_SLUG = 'company'
+export const COMPANY_OVERVIEW_PATH = '/dashboard/overview'
 
 // ============================================================================
 // Form Props

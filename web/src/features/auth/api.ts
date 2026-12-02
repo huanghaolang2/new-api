@@ -33,13 +33,14 @@ import {
 import { getAffiliateCode } from './lib/storage'
 import type { TelegramAuthorization } from './lib/telegram-login'
 import type { VerificationOperation } from './secure-verification/types'
-import type {
-  LoginPayload,
-  LoginResponse,
-  Login2FAResponse,
-  TwoFAPayload,
-  RegisterPayload,
-  ApiResponse,
+import {
+  COMPANY_OAUTH_SLUG,
+  type LoginPayload,
+  type LoginResponse,
+  type Login2FAResponse,
+  type TwoFAPayload,
+  type RegisterPayload,
+  type ApiResponse,
 } from './types'
 
 // ============================================================================
@@ -221,6 +222,34 @@ export async function createOAuthFlow(
 ): Promise<string> {
   return (await createOAuthAuthorization(provider, intent, operation, signal))
     .state
+}
+
+export function openCompanyAuthorization(url: unknown) {
+  if (typeof url !== 'string' || !URL.canParse(url)) {
+    throw new AuthOperationError('Failed to initialize OAuth')
+  }
+  const target = new URL(url)
+  if (target.protocol !== 'https:' || target.username || target.password) {
+    throw new AuthOperationError('Failed to initialize OAuth')
+  }
+  window.open(url, '_self')
+}
+
+export async function startCompanyLogin() {
+  const authorization = await createOAuthAuthorization(
+    COMPANY_OAUTH_SLUG,
+    'login'
+  )
+  openCompanyAuthorization(authorization.authorizationUrl)
+}
+
+export async function cancelCompanyLoginVerification(flowToken: string) {
+  const response = await api.post<ApiResponse>(
+    '/api/user/login/verify/cancel',
+    { flow_token: flowToken },
+    { skipAuthRefresh: true, skipErrorHandler: true, skipBusinessError: true }
+  )
+  if (!response.data.success) throw AuthOperationError.from(response.data)
 }
 
 // WeChat login by authorization code

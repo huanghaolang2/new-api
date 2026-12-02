@@ -100,6 +100,10 @@ export function PluginLoginCallback(props: { pluginKey: string }) {
       '',
       window.location.pathname
     )
+    if (!canBind) {
+      setResult({ status: 'failed', error: new Error('Unauthorized, insufficient privileges') })
+      return
+    }
     submitPluginLoginCallback(props.pluginKey, params)
       .then((data) => {
         setResult({ status: 'received', step: data.step })
@@ -115,7 +119,7 @@ export function PluginLoginCallback(props: { pluginKey: string }) {
           })
         }
       })
-  }, [params, props.pluginKey])
+  }, [canBind, params, props.pluginKey])
 
   let content: ReactNode
   if (result.status === 'pending') {

@@ -26,6 +26,7 @@ import { ErrorState } from '@/components/error-state'
 import { useModelPricing } from '@/features/model-pricing/api'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
+import { useIsCompanyUser } from '@/lib/admin-permissions'
 import {
   getServerMessage,
   requireServerSuccess,
@@ -42,6 +43,7 @@ import { useModels } from './models-provider'
 const route = getRouteApi('/_authenticated/models/$section')
 
 export function ModelsTable() {
+  const company = useIsCompanyUser()
   const { t } = useTranslation()
   const { selectedVendor } = useModels()
   const isMobile = useMediaQuery('(max-width: 640px)')
@@ -181,7 +183,14 @@ export function ModelsTable() {
   let pricingState: 'loading' | 'error' | undefined
   if (pricingQuery.isError) pricingState = 'error'
   else if (pricingQuery.isLoading) pricingState = 'loading'
-  const columns = useModelsColumns(vendors, pricingQuery.data, pricingState)
+  const allColumns = useModelsColumns(vendors, pricingQuery.data, pricingState)
+  const columns = useMemo(
+    () =>
+      company
+        ? allColumns.filter((column) => column.id !== 'select')
+        : allColumns,
+    [allColumns, company]
+  )
 
   // React Table instance
   const { table } = useDataTable({
@@ -203,7 +212,7 @@ export function ModelsTable() {
     columnFilters,
     pagination,
     globalFilter,
-    enableRowSelection: true,
+    enableRowSelection: !company,
     onColumnFiltersChange,
     onPaginationChange,
     onGlobalFilterChange,
@@ -236,7 +245,7 @@ export function ModelsTable() {
   return (
     <DataTablePage
       showMobileBulkActions
-      mobileProps={{ enableRowSelection: true }}
+      mobileProps={{ enableRowSelection: !company }}
       table={table}
       columns={columns}
       isLoading={isLoading}
@@ -294,7 +303,7 @@ export function ModelsTable() {
           },
         ],
       }}
-      bulkActions={<DataTableBulkActions table={table} />}
+      bulkActions={!company && <DataTableBulkActions table={table} />}
     />
   )
 }

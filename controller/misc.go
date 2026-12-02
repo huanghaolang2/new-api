@@ -145,6 +145,7 @@ func GetStatus(c *gin.Context) {
 	customProviders := oauth.GetEnabledCustomProviders()
 	if len(customProviders) > 0 {
 		type CustomOAuthInfo struct {
+			LoginMode             string `json:"login_mode,omitempty"`
 			Id                    int    `json:"id"`
 			Name                  string `json:"name"`
 			Slug                  string `json:"slug"`
@@ -156,7 +157,12 @@ func GetStatus(c *gin.Context) {
 		providersInfo := make([]CustomOAuthInfo, 0, len(customProviders))
 		for _, p := range customProviders {
 			config := p.GetConfig()
+			mode := ""
+			if config.IsCompanyOIDC() {
+				mode = common.CompanyLoginMode
+			}
 			providersInfo = append(providersInfo, CustomOAuthInfo{
+				LoginMode:             mode,
 				Id:                    config.Id,
 				Name:                  config.Name,
 				Slug:                  config.Slug,

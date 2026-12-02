@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/plugins"
@@ -967,6 +968,9 @@ func GetTaskPluginOptions(c *gin.Context) {
 				if loaded, ok = jsplugin.DefaultRegistry.GetIgnoringMasterSwitch(meta.Key); !ok || !loaded.Meta.HasTransformPart() {
 					continue
 				}
+			}
+			if middleware.CompanyConsoleSubject(c) != nil && (switchedOff || !loaded.HasProviderHook("login")) {
+				continue
 			}
 			parts := loadedTaskPluginParts(loaded)
 			if switchedOff {

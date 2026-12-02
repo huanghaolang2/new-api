@@ -21,10 +21,13 @@ import { t } from 'i18next'
 
 import {
   applyAuthRotation,
+  dashboardAccessEpoch,
+  syncCompanyAccess,
   clearAuthentication,
   getFreshAuthHeaders,
   refreshAuthentication,
 } from '@/lib/auth-session'
+import { isCompanyUser } from '@/lib/company-access'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
   getServerErrorMessage,
@@ -39,6 +42,8 @@ declare module 'axios' {
     disableDuplicate?: boolean
     skipAuthRefresh?: boolean
     authRetry?: boolean
+    dashboardEpoch?: number
+    skipCompanyAccessSync?: boolean
     acceptAuthRotation?: boolean
     singleUseAuthorization?: boolean
   }
@@ -63,7 +68,8 @@ api.get = ((url: string, config: ApiRequestConfig = {}) => {
 
   const params = config.params ? JSON.stringify(config.params) : '{}'
   const sessionSID = useAuthStore.getState().auth.session?.sid || 'anonymous'
-  const key = `${sessionSID}:${url}?${params}`
+  const dispatchEpoch = dashboardAccessEpoch()
+  const key = `${sessionSID}:${dispatchEpoch}:${url}?${params}`
   const existingRequest = inFlightGet.get(key)
   if (existingRequest) return existingRequest
 
@@ -85,6 +91,12 @@ function redirectToSignIn(): void {
 
 api.interceptors.response.use(
   (response) => {
+    if (
+      response.config.dashboardEpoch !== undefined &&
+      response.config.dashboardEpoch !== dashboardAccessEpoch()
+    ) {
+      throw new axios.CanceledError('Dashboard access changed')
+    }
     if (response.config.acceptAuthRotation && response.data?.success === true) {
       applyAuthRotation(response.data.data)
     }
@@ -96,11 +108,42 @@ api.interceptors.response.use(
     const skipErrorHandler = config?.skipErrorHandler
     const status = error?.response?.status
 
+    if (
+      config?.dashboardEpoch !== undefined &&
+      config.dashboardEpoch !== dashboardAccessEpoch()
+    ) {
+      throw new axios.CanceledError('Dashboard access changed')
+    }
+    if (
+      status === 403 &&
+      !config?.skipCompanyAccessSync &&
+      config?.dashboardEpoch !== undefined &&
+      isCompanyUser(useAuthStore.getState().auth.user)
+    ) {
+      await syncCompanyAccess(() =>
+        api.get('/api/user/self', {
+          skipCompanyAccessSync: true,
+          disableDuplicate: true,
+          skipAuthRefresh: true,
+          skipErrorHandler: true,
+        })
+      )
+      throw error
+    }
+
     if (status === 401) {
       if (config && !config.skipAuthRefresh && !config.authRetry) {
         config.authRetry = true
         const outcome = await refreshAuthentication()
         if (outcome.kind === 'authenticated') {
+          if (
+            config.dashboardEpoch !== undefined &&
+            (config.dashboardEpoch !== dashboardAccessEpoch() ||
+              (isCompanyUser(outcome.bundle.user) &&
+                !['get', 'head'].includes(config.method ?? 'get')))
+          ) {
+            throw error
+          }
           const token = useAuthStore.getState().auth.accessToken
           if (token) {
             config.headers = {
@@ -145,11 +188,20 @@ api.interceptors.response.use(
 )
 
 api.interceptors.request.use(async (config) => {
+  if (useAuthStore.getState().auth.session) {
+    config.dashboardEpoch = dashboardAccessEpoch()
+  }
   if (config.singleUseAuthorization || config.headers.has('X-Security-Proof')) {
     // Refresh before spending a proof/flow, never by replaying its request.
     config.skipAuthRefresh = true
     try {
       const headers = await getFreshAuthHeaders()
+      if (
+        config.dashboardEpoch !== undefined &&
+        config.dashboardEpoch !== dashboardAccessEpoch()
+      ) {
+        throw new axios.CanceledError('Dashboard access changed')
+      }
       for (const [name, value] of Object.entries(headers)) {
         config.headers.set(name, value)
       }

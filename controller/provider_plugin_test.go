@@ -74,7 +74,9 @@ func (s *revokeServer) tokens() []string {
 func setupProviderPluginControllerTest(t *testing.T, pluginKey string) {
 	t.Helper()
 	setupTaskPluginBindChannelTest(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.AuthFlow{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.AuthFlow{}, &model.UserSession{}))
+	require.NoError(t, model.DB.Create(&model.User{Id: 1, Username: "plugin-root", AffCode: "root", Role: common.RoleRootUser, Status: common.UserStatusEnabled, AuthVersion: 1}).Error)
+	require.NoError(t, model.DB.Create(&model.UserSession{SID: "browser-session", UserID: 1, UserAuthVersion: 1, Version: 1, Status: model.UserSessionStatusActive, ExpiresAt: time.Now().Add(time.Hour).Unix(), LoginMethod: "password"}).Error)
 	service.InitHttpClient()
 	_, err := jsplugin.DefaultRegistry.Register(strings.ReplaceAll(loginPluginSource, "%KEY%", pluginKey), jsplugin.Options{})
 	require.NoError(t, err)
@@ -792,4 +794,27 @@ func TestProviderChannelManagementDatabaseMatrix(t *testing.T) {
 			}
 		})
 	}
+}
+func TestCompanyPluginWriteback(t *testing.T) {
+	setupProviderPluginControllerTest(t, "company-login")
+	require.NoError(t, model.DB.AutoMigrate(&model.User{}, &model.UserSession{}))
+	user := model.User{Username: "company-operator", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1, Group: "default"}
+	require.NoError(t, model.DB.Create(&user).Error)
+	bundle, err := service.CreateLoginSession(user.Id, "oauth:company", "", "")
+	require.NoError(t, err)
+	authID, err := service.ParseAccessToken(bundle.AccessToken)
+	require.NoError(t, err)
+	identity := service.PluginLoginIdentity{UserID: user.Id, SessionID: authID.SessionID, CompanySession: authID}
+	vendor := newRevokeServer(t)
+	channel := insertPluginChannel(t, "company-login", vendor.URL, "", false)
+	flow, err := service.StartPluginLogin(context.Background(), identity, channel.Id, nil, false)
+	require.NoError(t, err)
+	revoked, err := model.RevokeUserSession(user.Id, authID.SessionID, "company-test")
+	require.NoError(t, err)
+	require.True(t, revoked)
+	_, err = service.ContinuePluginLogin(context.Background(), identity, channel.Id, flow.Flow, service.PluginLoginInput{Fields: map[string]string{"api_token": "test-placeholder"}})
+	require.Error(t, err)
+	stored, err := model.GetChannelById(channel.Id, true)
+	require.NoError(t, err)
+	assert.Empty(t, stored.Key)
 }

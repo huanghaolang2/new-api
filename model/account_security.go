@@ -76,6 +76,9 @@ func UnbindUserOAuthForSession(identity AuthSessionIdentity, providerID int, ena
 		if err := tx.First(&current, identity.UserID).Error; err != nil {
 			return err
 		}
+		if err := requireMutableOAuthBinding(tx, providerID); err != nil {
+			return err
+		}
 		var binding UserOAuthBinding
 		if err := tx.Where("user_id = ? AND provider_id = ?", identity.UserID, providerID).First(&binding).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -136,6 +139,9 @@ func UpdateUserOAuthBindingForSessionWithTx(tx *gorm.DB, identity AuthSessionIde
 		return ErrAccountBindingChanged
 	}
 	if err := ValidateAuthSessionWithTx(tx, identity); err != nil {
+		return err
+	}
+	if err := requireMutableOAuthBinding(tx, providerID); err != nil {
 		return err
 	}
 	var binding UserOAuthBinding

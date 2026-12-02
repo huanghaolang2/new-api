@@ -1,0 +1,311 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { Dialog } from '@/components/dialog'
+import { MultiSelect } from '@/components/multi-select'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { ModelPriceCell } from '@/features/pricing/components/model-price-cell'
+import type { PricingModel } from '@/features/pricing/types'
+import { api } from '@/lib/api'
+import { parseQuotaFromDollars } from '@/lib/format'
+import {
+  getServerErrorMessage,
+  requireServerSuccess,
+} from '@/lib/server-error-message'
+
+import { quotaInputValid } from '../lib/api-key-form'
+import { CompanyKeyQuota } from './company-key-quota'
+import {
+  CompanyRecipientPicker,
+  type Recipient,
+} from './company-recipient-picker'
+
+type Preview = {
+  recipient_id: string
+  recipient_name: string
+  group_ratio: number
+  models: Array<{ name: string; price?: PricingModel }>
+}
+type Receipt = {
+  key_id: number
+  recipient_name: string
+  name: string
+  models: string[]
+}
+type Envelope<T> = { success: boolean; data: T; message?: string }
+
+// The employee picker passes a stable subject here. "self" is resolved from
+// the verified company session on the server.
+export function CompanyKeyIssue({
+  recipient,
+  actorId,
+}: {
+  recipient: Recipient
+  actorId: number
+}) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={setOpen}
+      title={t('Issue API key')}
+      trigger={<Button size='sm'>{t('Issue API key')}</Button>}
+    >
+      {open && (
+        <CompanyIssueDialogBody
+          actorId={actorId}
+          initialRecipient={recipient}
+        />
+      )}
+    </Dialog>
+  )
+}
+
+function CompanyIssueDialogBody({
+  actorId,
+  initialRecipient,
+}: {
+  actorId: number
+  initialRecipient: Recipient
+}) {
+  const [recipient, setRecipient] = useState(initialRecipient)
+  const [choosing, setChoosing] = useState(false)
+  return (
+    <>
+      {choosing && (
+        <CompanyRecipientPicker
+          actorId={actorId}
+          onCancel={() => setChoosing(false)}
+          onSelect={(next) => {
+            setRecipient(next)
+            setChoosing(false)
+          }}
+        />
+      )}
+      <div hidden={choosing}>
+        <IssueForm
+          key={recipient.id}
+          actorId={actorId}
+          recipient={recipient}
+          onChangeRecipient={() => setChoosing(true)}
+        />
+      </div>
+    </>
+  )
+}
+
+function IssueForm({
+  onChangeRecipient,
+  recipient,
+  actorId,
+}: {
+  recipient: Recipient
+  onChangeRecipient: () => void
+  actorId: number
+}) {
+  const { t } = useTranslation()
+  const client = useQueryClient()
+  const [name, setName] = useState('')
+  const [models, setModels] = useState<string[]>([])
+  const [quota, setQuota] = useState<string | null>(null)
+  const operation = useRef<{ payload: string; id: string } | null>(null)
+  const query = useQuery({
+    queryKey: [
+      'company-key-models',
+      actorId,
+      recipient.id,
+      recipient.selection,
+    ],
+    queryFn: async ({ signal }) => {
+      const path = '/api/company/key-issues/models'
+      const response = recipient.selection
+        ? await api.post<Envelope<Preview>>(
+            path,
+            { recipient_id: recipient.id, selection: recipient.selection },
+            { signal }
+          )
+        : await api.get<Envelope<Preview>>(path, {
+            params: { recipient_id: recipient.id },
+            signal,
+          })
+      return requireServerSuccess(response.data).data
+    },
+    retry: false,
+  })
+  const issuance = useMutation({
+    mutationFn: async () => {
+      const body = {
+        recipient_id: recipient.id,
+        ...(recipient.selection ? { selection: recipient.selection } : {}),
+        ...(quota === null
+          ? {}
+          : { remain_quota: parseQuotaFromDollars(Number(quota)) }),
+        name: name.trim(),
+        models: [...models].sort(),
+      }
+      const payload = JSON.stringify(body)
+      if (operation.current?.payload !== payload) {
+        operation.current = { payload, id: crypto.randomUUID() }
+      }
+      const res = await api.post<Envelope<Receipt>>(
+        '/api/company/key-issues',
+        body,
+        { headers: { 'Idempotency-Key': operation.current.id } }
+      )
+      return requireServerSuccess(res.data).data
+    },
+    onError: () => {
+      void query.refetch()
+    },
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['keys'] })
+      void client.invalidateQueries({
+        queryKey: ['company-issued-keys', actorId],
+      })
+    },
+  })
+  const preview = query.data
+  const receipt = issuance.data
+  if (receipt) {
+    return (
+      <div role='status' className='space-y-2'>
+        <p>
+          {t('API key issued to {{name}}', { name: receipt.recipient_name })}
+        </p>
+        <p>
+          {receipt.name} · #{receipt.key_id}
+        </p>
+        <p>{receipt.models.join(', ')}</p>
+      </div>
+    )
+  }
+  const available = preview?.models ?? []
+  const valid =
+    quotaInputValid(quota) &&
+    models.length > 0 &&
+    models.every((m) => available.some((item) => item.name === m))
+  return (
+    <form
+      className='space-y-4'
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (valid && name.trim() && !issuance.isPending) issuance.mutate()
+      }}
+    >
+      <p>
+        {t('Recipient')}: {preview?.recipient_name ?? recipient.name}
+        {recipient.selection && (
+          <span className='text-muted-foreground ms-2'>ID {recipient.id}</span>
+        )}
+        <Button
+          type='button'
+          variant='link'
+          size='sm'
+          disabled={issuance.isPending}
+          onClick={onChangeRecipient}
+        >
+          {t('Change')}
+        </Button>
+      </p>
+      <div className='space-y-1'>
+        <Label htmlFor='issued-key-name'>{t('Name')}</Label>
+        <Input
+          id='issued-key-name'
+          value={name}
+          maxLength={50}
+          onChange={(e) => setName(e.target.value)}
+          disabled={issuance.isPending}
+        />
+      </div>
+      <div className='space-y-1'>
+        <Label htmlFor='issued-models'>{t('Available Models')}</Label>
+        <MultiSelect
+          id='issued-models'
+          options={available.map((m) => ({ label: m.name, value: m.name }))}
+          selected={models}
+          onChange={setModels}
+          disabled={issuance.isPending || !available.length}
+          placeholder={t('Select models')}
+        />
+      </div>
+      <CompanyKeyQuota
+        value={quota}
+        onChange={setQuota}
+        disabled={issuance.isPending}
+      />
+      {preview && !available.length && (
+        <p role='status'>{t('No models available')}</p>
+      )}
+      {query.isLoading && <p role='status'>{t('Loading...')}</p>}
+      {available
+        .filter((item) => models.includes(item.name))
+        .map((item) => (
+          <div key={item.name}>
+            <strong>{item.name}</strong>
+            {item.price && preview ? (
+              <ModelPriceCell
+                model={{
+                  ...item.price,
+                  group_ratio: { current: preview.group_ratio },
+                }}
+                options={{ selectedGroup: 'current' }}
+              />
+            ) : (
+              <p>{t('Not configured')}</p>
+            )}
+            {item.price &&
+              (item.price.billing_expr ||
+                item.price.billing_plugin_variants?.some(
+                  (v) => v.billing_expr
+                )) && (
+                <details>
+                  <summary className='cursor-pointer text-sm'>
+                    {t('Billing expression')}
+                  </summary>
+                  {item.price.billing_expr && (
+                    <code className='block break-all'>
+                      {item.price.billing_expr}
+                    </code>
+                  )}
+                  {item.price.billing_plugin_variants
+                    ?.filter((v) => v.billing_expr)
+                    .map((v) => (
+                      <p key={v.plugin_key}>
+                        {v.plugin_name}
+                        <code className='block break-all'>
+                          {v.billing_expr}
+                        </code>
+                      </p>
+                    ))}
+                </details>
+              )}
+          </div>
+        ))}
+      {query.error && (
+        <div role='alert'>
+          {getServerErrorMessage(query.error)}{' '}
+          <Button
+            type='button'
+            variant='outline'
+            onClick={() => void query.refetch()}
+          >
+            {t('Retry')}
+          </Button>
+        </div>
+      )}
+      {issuance.error && (
+        <p role='alert'>{getServerErrorMessage(issuance.error)}</p>
+      )}
+      <Button
+        type='submit'
+        disabled={!valid || !name.trim() || issuance.isPending || query.isError}
+      >
+        {t('Issue API key')}
+      </Button>
+    </form>
+  )
+}

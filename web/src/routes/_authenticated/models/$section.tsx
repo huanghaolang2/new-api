@@ -24,6 +24,7 @@ import {
   MODELS_SECTION_IDS,
   MODELS_DEFAULT_SECTION,
 } from '@/features/models/section-registry'
+import { isCompanyUser } from '@/lib/company-access'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -52,7 +53,12 @@ export const Route = createFileRoute('/_authenticated/models/$section')({
   beforeLoad: ({ params }) => {
     const { auth } = useAuthStore.getState()
 
-    if (!auth.user || auth.user.role < ROLE.ADMIN) {
+    const minimumRole =
+      params.section === 'deployments' ? ROLE.ADMIN : ROLE.SUPER_ADMIN
+    if (
+      isCompanyUser(auth.user) ||
+      (auth.user?.role ?? ROLE.GUEST) < minimumRole
+    ) {
       throw redirect({
         to: '/403',
       })

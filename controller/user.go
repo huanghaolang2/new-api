@@ -196,6 +196,21 @@ func setupLoginAtAuthVersion(user *model.User, expectedAuthVersion int64, c *gin
 }
 
 func writeLoginResponse(c *gin.Context, user *model.User, bundle *service.AuthBundle) {
+	identity, err := service.ParseAccessToken(bundle.AccessToken)
+	if err != nil {
+		writeAuthSessionError(c, err)
+		return
+	}
+	subject, err := service.ResolveCompanyAccess(c, identity)
+	if err != nil {
+		_, _ = model.RevokeUserSession(user.Id, bundle.Session.SID, "company_login_denied")
+		companyFailure(c, err, "login", user.Id)
+		return
+	}
+	writeVerifiedLogin(c, user, bundle, subject)
+}
+
+func writeVerifiedLogin(c *gin.Context, user *model.User, bundle *service.AuthBundle, subject *common.CompanySubject) {
 	c.Set("login_method", bundle.Session.LoginMethod)
 	model.UpdateUserLastLoginAt(user.Id)
 	service.WriteRefreshCookie(c, bundle.RefreshToken)
@@ -209,7 +224,7 @@ func writeLoginResponse(c *gin.Context, user *model.User, bundle *service.AuthBu
 			"token_type":        bundle.TokenType,
 			"access_expires_at": bundle.AccessExpiresAt,
 			"session":           bundle.Session,
-			"user":              buildSelfUserData(user),
+			"user":              projectDashboardUser(user, user.Role, subject),
 		},
 	})
 }
@@ -472,13 +487,17 @@ func GetSelf(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	responseData := buildSelfUserData(user)
-	// The authenticated role is loaded from GetUserCache. It should equal the
-	// row role, but use it for capabilities so GetSelf and login/refresh remain
-	// consistent with the authorization decision made for this request.
-	permissions := calculateUserPermissions(userRole)
-	permissions["admin_permissions"] = authz.Capabilities(id, userRole)
-	responseData["permissions"] = permissions
+	identity, ok := middleware.GetAuthIdentity(c)
+	if !ok {
+		identity, _ = middleware.GetSessionAuthIdentity(c)
+		identity.UserID = id
+	}
+	subject, err := service.ResolveCompanyAccess(c, identity)
+	if err != nil {
+		companyFailure(c, err, "self", id)
+		return
+	}
+	responseData := projectDashboardUser(user, userRole, subject)
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -698,13 +717,21 @@ func UpdateUser(c *gin.Context) {
 	}
 	authzTouched := false
 	if err := model.DB.Transaction(func(tx *gorm.DB) error {
-		if err := updatedUser.EditWithTx(tx, updatePassword); err != nil {
+		edit := updatedUser.EditPreservingGroup
+		if myRole == common.RoleRootUser {
+			edit = updatedUser.EditWithTx
+		}
+		if err := edit(tx, updatePassword); err != nil {
 			return err
 		}
 		touched, err := updateAdminPermissionsForUserInTx(c, tx, updatedUser.Id, originUser.Role, updatedUser.AdminPermissions)
 		authzTouched = touched
 		return err
 	}); err != nil {
+		if errors.Is(err, model.ErrGroupChangeForbidden) {
+			common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
+			return
+		}
 		common.ApiError(c, err)
 		return
 	}
@@ -1021,6 +1048,10 @@ func CreateUser(c *gin.Context) {
 		common.ApiErrorT(c, "Cannot create users with permission level equal to or higher than yourself")
 		return
 	}
+	if myRole != common.RoleRootUser && user.Group != "" && user.Group != "default" {
+		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
+		return
+	}
 	auditParams := map[string]any{"role": user.Role}
 	// Creating an administrator grants privilege just like promoting one.
 	if user.Role >= common.RoleAdminUser {
@@ -1032,6 +1063,7 @@ func CreateUser(c *gin.Context) {
 	}
 	// Even for admin users, we cannot fully trust them!
 	cleanUser := model.User{
+		Group:       user.Group,
 		Username:    user.Username,
 		Password:    user.Password,
 		DisplayName: user.DisplayName,
@@ -1472,4 +1504,20 @@ func UpdateUserSetting(c *gin.Context) {
 	}
 
 	common.ApiSuccessT(c, "Settings updated", nil)
+}
+
+func projectDashboardUser(user *model.User, role int, subject *common.CompanySubject) map[string]any {
+	if subject == nil {
+		data := buildSelfUserData(user)
+		permissions := calculateUserPermissions(role)
+		permissions["admin_permissions"] = authz.Capabilities(user.Id, role)
+		data["permissions"] = permissions
+		return data
+	}
+	data := buildSelfUserData(user)
+	permissions := calculateUserPermissions(common.RoleCommonUser)
+	permissions["company_access"] = subject.Capabilities()
+	permissions["admin_permissions"] = authz.PermissionsMap{}
+	data["permissions"] = permissions
+	return data
 }

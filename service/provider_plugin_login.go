@@ -33,8 +33,10 @@ const (
 
 // PluginLoginIdentity is the administrator session a login flow is bound to.
 type PluginLoginIdentity struct {
-	UserID    int
-	SessionID string
+	VerifiedIdentity AuthIdentity
+	CompanySession   AuthIdentity
+	UserID           int
+	SessionID        string
 }
 
 // PluginLoginStepView is the step the browser shows. It never holds the
@@ -576,6 +578,25 @@ func (f *pluginLoginFlow) finish(step jsplugin.LoginStep) (PluginLoginStepView, 
 			return
 		}
 		revokePluginCredentialData(f.plugin.Meta.Key, f.channel.GetBaseURL(), f.channel.GetSetting().Proxy, f.payload.ChannelID, f.channel.GetOtherSettings().PluginConfig, []json.RawMessage{step.Result.Credential})
+	}
+	if f.identity.CompanySession.SessionID != "" {
+		revoke()
+		return PluginLoginStepView{}, common.CompanyAccessDenied
+	}
+	if identity := f.identity.VerifiedIdentity; identity.SessionID != "" {
+		if err := ValidateStepUpIdentity(identity); err != nil {
+			revoke()
+			return PluginLoginStepView{}, err
+		}
+		user, err := model.GetUserById(identity.UserID, false)
+		if err != nil {
+			revoke()
+			return PluginLoginStepView{}, err
+		}
+		if user.Role != common.RoleRootUser || user.Status != common.UserStatusEnabled {
+			revoke()
+			return PluginLoginStepView{}, common.NewMessage("Unauthorized, insufficient privileges")
+		}
 	}
 	if _, err := model.ConsumeAuthFlow(f.token, f.match()); err != nil {
 		revoke()

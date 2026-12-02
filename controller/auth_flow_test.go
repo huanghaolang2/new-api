@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -1163,6 +1164,121 @@ func TestOAuthRegistrationPersistsInviter(t *testing.T) {
 			assert.Equal(t, created.Id, existing.Id)
 			require.NoError(t, db.First(&stored, created.Id).Error)
 			assert.Equal(t, tc.want, stored.InviterId, "login must not reassign the inviter")
+		})
+	}
+}
+
+func TestCompanyIdentityDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("test database is not configured")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			require.NoError(t, db.AutoMigrate(&model.UserOAuthBinding{}, &model.CustomOAuthProvider{}, &model.UserSession{}, &model.UserAccessToken{}, &model.AuthFlow{}, &model.Token{}, &model.Log{}, &model.SystemTask{}))
+			prev := common.RegisterEnabled
+			common.RegisterEnabled = true
+			t.Cleanup(func() { common.RegisterEnabled = prev })
+			provider := &model.CustomOAuthProvider{Name: "Company", Slug: common.CompanyProviderSlug, ClientId: common.CompanyClientID, AuthStyle: common.AuthStyleCompanyPublicPKCE, Enabled: true}
+			require.NoError(t, model.CreateCustomOAuthProvider(provider))
+			require.True(t, provider.IsCompanyOIDC())
+			subject := common.CompanySubject{Issuer: common.CompanyIssuer, Sub: "123", Name: "Employee", ResourceCodes: []common.CompanyResourceCode{common.CompanyPlatformAccount}}
+			local := &model.User{Username: subject.Name, DisplayName: subject.Name, Password: "fixture", Role: common.RoleRootUser, Status: common.UserStatusEnabled, Group: "default", AffCode: "local"}
+			require.NoError(t, db.Create(local).Error)
+			existingKey := &model.Token{UserId: local.Id, Key: "local-fixture-key", Name: "existing"}
+			require.NoError(t, db.Create(existingKey).Error)
+			ids := make([]int, 2)
+			errs := make([]error, 2)
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			for i := range 2 {
+				wg.Go(func() {
+					<-start
+					user, err := model.FindOrCreateCompanyUser(provider.Id, subject)
+					errs[i] = err
+					if err == nil {
+						ids[i] = user.Id
+					}
+				})
+			}
+			close(start)
+			wg.Wait()
+			require.NoError(t, errs[0])
+			require.NoError(t, errs[1])
+			require.Positive(t, ids[0])
+			assert.Equal(t, ids[0], ids[1])
+			other := subject
+			other.Sub = "124"
+			b, err := model.FindOrCreateCompanyUser(provider.Id, other)
+			require.NoError(t, err)
+			assert.NotEqual(t, ids[0], b.Id)
+			assert.NotEqual(t, local.Id, ids[0])
+			assert.NotEqual(t, local.Id, b.Id)
+			assert.Equal(t, common.RoleCommonUser, b.Role)
+			subject.Name = "Renamed"
+			a, err := model.FindOrCreateCompanyUser(provider.Id, subject)
+			require.NoError(t, err)
+			assert.Equal(t, ids[0], a.Id)
+			assert.Equal(t, common.RoleCommonUser, a.Role)
+			storedKey, err := model.GetTokenByIds(existingKey.Id, local.Id)
+			require.NoError(t, err)
+			assert.Equal(t, existingKey.Key, storedKey.Key)
+			for _, employee := range []int{a.Id, b.Id} {
+				_, err = model.GetTokenByIds(existingKey.Id, employee)
+				require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+			}
+			localBinding, err := model.CompanyBindingForUser(db, local.Id)
+			require.NoError(t, err)
+			assert.Nil(t, localBinding)
+
+			storedProvider, err := model.GetCustomOAuthProviderById(provider.Id)
+			require.NoError(t, err)
+			storedProvider.Enabled = false
+			require.NoError(t, model.UpdateCustomOAuthProvider(storedProvider))
+			_, err = model.FindOrCreateCompanyUser(provider.Id, subject)
+			require.ErrorIs(t, err, common.CompanyAccessDenied)
+			binding, err := model.CompanyBindingForUser(db, a.Id)
+			require.NoError(t, err)
+			require.NotNil(t, binding)
+			assert.False(t, binding.Enabled)
+			storedProvider, err = model.GetCustomOAuthProviderById(provider.Id)
+			require.NoError(t, err)
+			storedProvider.Enabled = true
+			require.NoError(t, model.UpdateCustomOAuthProvider(storedProvider))
+			storedProvider, err = model.GetCustomOAuthProviderById(provider.Id)
+			require.NoError(t, err)
+			changed := *storedProvider
+			changed.WellKnown = "https://different.invalid/.well-known/openid-configuration"
+			require.ErrorIs(t, model.UpdateCustomOAuthProvider(&changed), common.CompanyAccessDenied)
+			changed = *storedProvider
+			changed.Name = "Reassigned"
+			require.ErrorIs(t, model.UpdateCustomOAuthProvider(&changed), common.CompanyAccessDenied)
+			after, err := model.GetCustomOAuthProviderById(provider.Id)
+			require.NoError(t, err)
+			assert.Equal(t, *storedProvider, *after)
+			back, err := model.FindOrCreateCompanyUser(provider.Id, subject)
+			require.NoError(t, err)
+			assert.Equal(t, a.Id, back.Id)
+			require.NoError(t, db.Model(b).Update("status", common.UserStatusDisabled).Error)
+			_, err = model.FindOrCreateCompanyUser(provider.Id, other)
+			require.ErrorIs(t, err, common.CompanyAccessDenied)
+			require.ErrorIs(t, model.DeleteUserOAuthBinding(a.Id, provider.Id), common.CompanyAccessDenied)
+			_, err = a.HardDelete()
+			require.ErrorIs(t, err, common.CompanyAccessDenied)
+			require.ErrorIs(t, model.DeleteCustomOAuthProvider(provider.Id), common.CompanyAccessDenied)
+			var count int64
+			require.NoError(t, db.Model(&model.Token{}).Where("user_id IN ?", []int{a.Id, b.Id}).Count(&count).Error)
+			assert.Zero(t, count)
+			_, err = a.Delete()
+			require.NoError(t, err)
+			_, err = model.FindOrCreateCompanyUser(provider.Id, subject)
+			require.ErrorIs(t, err, common.CompanyAccessDenied)
+			require.NoError(t, db.Model(&model.UserOAuthBinding{}).Where("provider_id = ?", provider.Id).Count(&count).Error)
+			assert.EqualValues(t, 2, count)
+			binding, err = model.CompanyBindingForUser(db, a.Id)
+			require.NoError(t, err)
+			require.NotNil(t, binding)
+			assert.Equal(t, subject.Sub, binding.ProviderUserId)
 		})
 	}
 }

@@ -198,3 +198,16 @@ export function transformApiKeyToFormDefaults(
     tokenCount: 1,
   }
 }
+
+export function quotaInputValid(value: string | null) {
+  if (value === null) return true
+  if (value.trim() === '') return false
+  const number = Number(value)
+  const units = parseQuotaFromDollars(number)
+  return (
+    Number.isFinite(number) &&
+    number >= 0 &&
+    Number.isSafeInteger(units) &&
+    (number === 0 || units > 0)
+  )
+}

@@ -1,0 +1,34 @@
+# Local source build using existing PostgreSQL and Redis services.
+#
+# Put SQL_DSN, REDIS_CONN_STRING, SESSION_SECRET, and CRYPTO_SECRET in .env.
+# For services running on the host, use host.docker.internal in those URLs.
+
+services:
+  new-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: new-api-local:source
+    container_name: new-api-local
+    restart: unless-stopped
+    command: ["--log-dir", "/app/logs"]
+    env_file:
+      - .env
+    environment:
+      TZ: Asia/Shanghai
+      ERROR_LOG_ENABLED: "true"
+      BATCH_UPDATE_ENABLED: "true"
+      NODE_NAME: new-api-local
+      SESSION_COOKIE_SECURE: "false"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "10666:3000"
+    volumes:
+      - ./data:/data
+      - ./logs:/app/logs
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://localhost:3000/api/status | grep -o '\"success\":\\s*true' || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3

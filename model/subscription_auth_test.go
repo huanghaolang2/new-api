@@ -136,7 +136,9 @@ func TestSubscriptionGroupCacheRefreshFailureDoesNotChangeCommittedResult(t *tes
 		common.RedisEnabled, common.RDB = oldRedisEnabled, oldRDB
 	})
 
-	message, err := AdminBindSubscription(user.Id, plan.Id, "test")
+	_, denied := AdminBindSubscription(user.Id, plan.Id, "test", common.RoleAdminUser)
+	require.ErrorIs(t, denied, ErrGroupChangeForbidden)
+	message, err := AdminBindSubscription(user.Id, plan.Id, "test", common.RoleRootUser)
 	require.NoError(t, err)
 	require.NotNil(t, message)
 	assert.Equal(t, "pro", message.Params["group"])

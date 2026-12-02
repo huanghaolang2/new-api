@@ -723,13 +723,16 @@ func ExpireSubscriptionOrder(tradeNo string, expectedPaymentProvider string) err
 }
 
 // Admin bind (no payment). Creates a UserSubscription from a plan.
-func AdminBindSubscription(userId int, planId int, sourceNote string) (*common.Message, error) {
+func AdminBindSubscription(userId int, planId int, sourceNote string, actorRole int) (*common.Message, error) {
 	if userId <= 0 || planId <= 0 {
 		return nil, errors.New("invalid userId or planId")
 	}
 	plan, err := GetSubscriptionPlanById(planId)
 	if err != nil {
 		return nil, err
+	}
+	if actorRole != common.RoleRootUser && (plan.UpgradeGroup != "" || plan.DowngradeGroup != "") {
+		return nil, ErrGroupChangeForbidden
 	}
 	groupChanged := false
 	err = DB.Transaction(func(tx *gorm.DB) error {
@@ -942,7 +945,7 @@ func buildSubscriptionSummaries(subs []UserSubscription) []SubscriptionSummary {
 }
 
 // AdminInvalidateUserSubscription marks a user subscription as cancelled and ends it immediately.
-func AdminInvalidateUserSubscription(userSubscriptionId int) (*common.Message, error) {
+func AdminInvalidateUserSubscription(userSubscriptionId int, actorRole int) (*common.Message, error) {
 	if userSubscriptionId <= 0 {
 		return nil, errors.New("invalid userSubscriptionId")
 	}
@@ -955,6 +958,9 @@ func AdminInvalidateUserSubscription(userSubscriptionId int) (*common.Message, e
 		if err := lockForUpdate(tx).
 			Where("id = ?", userSubscriptionId).First(&sub).Error; err != nil {
 			return err
+		}
+		if actorRole != common.RoleRootUser && (sub.UpgradeGroup != "" || sub.DowngradeGroup != "") {
+			return ErrGroupChangeForbidden
 		}
 		userId = sub.UserId
 		if err := tx.Model(&sub).Updates(map[string]any{
@@ -987,7 +993,7 @@ func AdminInvalidateUserSubscription(userSubscriptionId int) (*common.Message, e
 }
 
 // AdminDeleteUserSubscription hard-deletes a user subscription.
-func AdminDeleteUserSubscription(userSubscriptionId int) (*common.Message, error) {
+func AdminDeleteUserSubscription(userSubscriptionId int, actorRole int) (*common.Message, error) {
 	if userSubscriptionId <= 0 {
 		return nil, errors.New("invalid userSubscriptionId")
 	}
@@ -1000,6 +1006,9 @@ func AdminDeleteUserSubscription(userSubscriptionId int) (*common.Message, error
 		if err := lockForUpdate(tx).
 			Where("id = ?", userSubscriptionId).First(&sub).Error; err != nil {
 			return err
+		}
+		if actorRole != common.RoleRootUser && (sub.UpgradeGroup != "" || sub.DowngradeGroup != "") {
+			return ErrGroupChangeForbidden
 		}
 		userId = sub.UserId
 		target, err := downgradeUserGroupForSubscriptionTx(tx, &sub, now)

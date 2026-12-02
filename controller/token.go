@@ -380,7 +380,7 @@ func AddToken(c *gin.Context) {
 func DeleteToken(c *gin.Context) {
 	id, _ := strconv.Atoi(c.Param("id"))
 	userId := c.GetInt("id")
-	token, err := model.GetTokenByIds(id, userId)
+	token, err := model.GetTokenForRevocation(id, userId)
 	if err != nil {
 		common.ApiError(c, err)
 		return

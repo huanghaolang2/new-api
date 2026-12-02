@@ -27,6 +27,7 @@ import i18next from 'i18next'
 import { useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 
+import { CompanyCallbackRoute } from '@/features/auth/components/company-callback'
 import { OAuthCallbackScreen } from '@/features/auth/components/oauth-callback-screen'
 import {
   OAUTH_POPUP_CALLBACK_MESSAGE,
@@ -44,7 +45,7 @@ import {
   consumeOAuthLoginRedirect,
   resolveOAuthCallbackMode,
 } from '@/features/auth/lib/oauth-callback-mode'
-import type { LoginResponse } from '@/features/auth/types'
+import { COMPANY_OAUTH_SLUG, type LoginResponse } from '@/features/auth/types'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
@@ -275,5 +276,13 @@ function OAuthCallback() {
 }
 
 export const Route = createFileRoute('/oauth/$provider')({
-  component: OAuthCallback,
+  component: OAuthCallbackEntry,
 })
+
+function OAuthCallbackEntry() {
+  const { provider } = useParams({ from: '/oauth/$provider' })
+  if (provider === COMPANY_OAUTH_SLUG) {
+    return <CompanyCallbackRoute ordinaryProvider={<OAuthCallback />} />
+  }
+  return <OAuthCallback />
+}

@@ -59,6 +59,8 @@ import {
 } from '../hooks/use-custom-oauth-mutations'
 import {
   customOAuthFormSchema,
+  OAuthAuthStyle,
+  companyProviderPreset,
   AUTH_STYLE_OPTIONS,
   type CustomOAuthProvider,
   type CustomOAuthFormValues,
@@ -87,7 +89,7 @@ export function ProviderFormDialog(props: ProviderFormDialogProps) {
 
   const form = useForm<CustomOAuthFormValues>({
     resolver: zodResolver(
-      customOAuthFormSchema
+      customOAuthFormSchema(isEditing)
     ) as unknown as Resolver<CustomOAuthFormValues>,
     defaultValues: {
       name: '',
@@ -111,6 +113,8 @@ export function ProviderFormDialog(props: ProviderFormDialogProps) {
     },
   })
   const watchedSlug = useWatch({ control: form.control, name: 'slug' })
+  const authStyle = useWatch({ control: form.control, name: 'auth_style' })
+  const companyMode = authStyle === OAuthAuthStyle.CompanyPublicPKCE
   const callbackPath = watchedSlug?.trim() || '{slug}'
   const callbackUrl = buildOAuthCallbackUrl(
     props.serverAddress,
@@ -168,14 +172,16 @@ export function ProviderFormDialog(props: ProviderFormDialogProps) {
     if (isEditing && props.provider) {
       const res = await updateProvider.mutateAsync({
         id: props.provider.id,
-        data: values,
+        data: companyMode ? { enabled: values.enabled } : values,
       })
       if (res.success) {
         props.onOpenChange(false)
       }
     } else {
       const res = await createProvider.mutateAsync(
-        values as Omit<CustomOAuthProvider, 'id'>
+        companyMode
+          ? { ...companyProviderPreset, enabled: values.enabled }
+          : values
       )
       if (res.success) {
         props.onOpenChange(false)
@@ -280,7 +286,22 @@ export function ProviderFormDialog(props: ProviderFormDialogProps) {
                 </SettingsSwitchItem>
               )}
             />
-
+          </div>
+          {companyMode && (
+            <dl className='grid gap-2 text-sm'>
+              <div>
+                <dt>{t('Client ID')}</dt>
+                <dd className='font-mono'>{companyProviderPreset.client_id}</dd>
+              </div>
+              <div>
+                <dt>{t('Well-Known URL')}</dt>
+                <dd className='font-mono break-all'>
+                  {companyProviderPreset.well_known}
+                </dd>
+              </div>
+            </dl>
+          )}
+          <EditableProviderFields managed={companyMode}>
             <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
               <FormField
                 control={form.control}
@@ -333,12 +354,12 @@ export function ProviderFormDialog(props: ProviderFormDialogProps) {
                 </FormItem>
               )}
             />
-          </div>
+          </EditableProviderFields>
 
-          <Separator />
+          {!companyMode && <Separator />}
 
           {/* Credentials */}
-          <div className='space-y-4'>
+          <EditableProviderFields managed={companyMode}>
             <h4 className='text-sm font-medium'>{t('Credentials')}</h4>
             <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
               <FormField
@@ -418,12 +439,12 @@ export function ProviderFormDialog(props: ProviderFormDialogProps) {
                 </FormItem>
               )}
             />
-          </div>
+          </EditableProviderFields>
 
-          <Separator />
+          {!companyMode && <Separator />}
 
           {/* Endpoints */}
-          <div className='space-y-4'>
+          <EditableProviderFields managed={companyMode}>
             <div className='flex items-center justify-between'>
               <h4 className='text-sm font-medium'>{t('Endpoints')}</h4>
               <DiscoveryButton form={form} />
@@ -523,12 +544,12 @@ export function ProviderFormDialog(props: ProviderFormDialogProps) {
                 </FormItem>
               )}
             />
-          </div>
+          </EditableProviderFields>
 
-          <Separator />
+          {!companyMode && <Separator />}
 
           {/* Field Mapping */}
-          <div className='space-y-4'>
+          <EditableProviderFields managed={companyMode}>
             <h4 className='text-sm font-medium'>{t('Field Mapping')}</h4>
             <FormDescription>
               {t(
@@ -593,12 +614,12 @@ export function ProviderFormDialog(props: ProviderFormDialogProps) {
                 )}
               />
             </div>
-          </div>
+          </EditableProviderFields>
 
-          <Separator />
+          {!companyMode && <Separator />}
 
           {/* Advanced */}
-          <div className='space-y-4'>
+          <EditableProviderFields managed={companyMode}>
             <h4 className='text-sm font-medium'>{t('Advanced')}</h4>
 
             <FormField
@@ -718,9 +739,17 @@ export function ProviderFormDialog(props: ProviderFormDialogProps) {
                 </FormItem>
               )}
             />
-          </div>
+          </EditableProviderFields>
         </SettingsForm>
       </Form>
     </Dialog>
   )
+}
+
+function EditableProviderFields(props: {
+  managed: boolean
+  children: React.ReactNode
+}) {
+  if (props.managed) return null
+  return <div className='space-y-4'>{props.children}</div>
 }

@@ -110,10 +110,11 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			require.NoError(t, mainDB.AutoMigrate(&model.Channel{}))
 			if tc.kind == "clickhouse" {
 				t.Setenv("LOG_SQL_DSN", isolatedDSN)
-				require.NoError(t, model.InitLogDB())
 			} else {
+				t.Setenv("LOG_SQL_DSN", "")
 				require.NoError(t, db.AutoMigrate(&model.Log{}))
 			}
+			require.NoError(t, model.InitLogDB())
 			versionSQL := "SELECT version()"
 			if tc.kind == "sqlite" {
 				versionSQL = "SELECT sqlite_version()"
@@ -146,8 +147,75 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, "primary", all[2]["channel_name"])
 			assert.Contains(t, all[2]["other"], "admin_info")
 			assert.Equal(t, true, all[3]["success"])
+
+			t.Run("personal statistics", testPersonalLogStatistics)
 		})
 	}
+}
+
+func testPersonalLogStatistics(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	previousLogDB := model.LOG_DB
+	model.LOG_DB = previousLogDB.Session(&gorm.Session{NowFunc: func() time.Time { return now }})
+	t.Cleanup(func() { model.LOG_DB = previousLogDB })
+	end := now.Unix()
+	logs := []model.Log{
+		{UserId: 101, Username: "previous-name", CreatedAt: end - 60, Quota: 10, PromptTokens: 3, CompletionTokens: 1, RequestId: "stats-a-old"},
+		{UserId: 101, Username: "current-name", CreatedAt: end - 5, Quota: 20, PromptTokens: 4, CompletionTokens: 2, RequestId: "stats-a-new"},
+		{UserId: 202, Username: "previous-name", CreatedAt: end - 30, Quota: 90, PromptTokens: 70, CompletionTokens: 10, RequestId: "stats-b"},
+		{UserId: 101, Username: "current-name", CreatedAt: end - 61, Quota: 7, PromptTokens: 5, CompletionTokens: 2, RequestId: "stats-before-minute"},
+	}
+	for i := range logs {
+		logs[i].Type = model.LogTypeConsume
+		logs[i].ModelName = "stats-model"
+		logs[i].TokenName = "stats-key"
+		logs[i].ChannelId = 9
+		logs[i].Group = "stats-group"
+		require.NoError(t, model.LOG_DB.Create(&logs[i]).Error)
+	}
+	window := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", end-60, end)
+	filters := "&model_name=stats-model&token_name=stats-key&channel=9&group=stats-group"
+
+	for _, tc := range []struct {
+		label           string
+		handler         gin.HandlerFunc
+		id, role        int
+		query           string
+		quota, rpm, tpm int
+	}{
+		{"renamed owner", GetLogsSelfStat, 101, common.RoleCommonUser, window + filters + "&username=previous-name&user_id=202", 30, 2, 10},
+		{"new owner of previous name", GetLogsSelfStat, 202, common.RoleCommonUser, window + filters, 90, 1, 80},
+		{"no consumption", GetLogsSelfStat, 303, common.RoleCommonUser, window + filters, 0, 0, 0},
+		{"longer fee window", GetLogsSelfStat, 101, common.RoleCommonUser, fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", end-120, end) + filters, 37, 2, 10},
+		{"shorter request window", GetLogsSelfStat, 101, common.RoleCommonUser, fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", end-10, end) + filters, 20, 1, 6},
+		{"global historical username", GetLogsStat, 1, common.RoleAdminUser, window + filters + "&username=previous-name", 100, 2, 84},
+		{"global current rates outside the fee window", GetLogsStat, 1, common.RoleAdminUser, fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", end-10, end) + filters + "&username=previous-name", 0, 2, 84},
+		{"other model", GetLogsSelfStat, 101, common.RoleCommonUser, window + "&model_name=missing", 0, 0, 0},
+		{"other key", GetLogsSelfStat, 101, common.RoleCommonUser, window + "&token_name=missing", 0, 0, 0},
+		{"other channel", GetLogsSelfStat, 101, common.RoleCommonUser, window + "&channel=10", 0, 0, 0},
+		{"other group", GetLogsSelfStat, 101, common.RoleCommonUser, window + "&group=missing", 0, 0, 0},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			response := callLogHandler(t, tc.handler, tc.id, tc.role, tc.query)[0]
+			require.Equal(t, true, response["success"], "%v", response)
+			assert.Equal(t, map[string]any{"quota": float64(tc.quota), "rpm": float64(tc.rpm), "tpm": float64(tc.tpm)}, response["data"])
+		})
+	}
+	assert.Equal(t, false, callLogHandler(t, GetLogsSelfStat, 0, common.RoleCommonUser, window)[0]["success"])
+	listed := callLogHandler(t, GetUserLogs, 101, common.RoleCommonUser, window+filters)[0]
+	require.Equal(t, true, listed["success"])
+	data := listed["data"].(map[string]any)
+	require.EqualValues(t, 2, data["total"])
+	var listedIDs []any
+	for _, item := range data["items"].([]any) {
+		listedIDs = append(listedIDs, item.(map[string]any)["request_id"])
+	}
+	expectedIDs := []any{"stats-a-old", "stats-a-new"}
+	assert.ElementsMatch(t, expectedIDs, listedIDs)
+	exported := callLogHandler(t, ExportUserLogs, 101, common.RoleCommonUser, window+filters)
+	require.Len(t, exported, 3)
+	require.Equal(t, true, exported[2]["success"])
+	assert.ElementsMatch(t, expectedIDs, exportedRequestIds(exported))
 }
 
 func TestLogExportRules(t *testing.T) {

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/QuantumNous/new-api/service/authz"
 
@@ -17,8 +18,10 @@ func GetPermissionCatalog(c *gin.Context) {
 		"success": true,
 		"message": "",
 		"data": gin.H{
-			"resources": authz.Catalog(),
-			"roles":     authz.Roles(),
+			"resources": slices.DeleteFunc(authz.Catalog(), func(resource authz.ResourceDefinition) bool {
+				return resource.Resource == authz.ResourceChannel || resource.Resource == authz.ResourceTaskPlugin
+			}),
+			"roles": authz.Roles(),
 		},
 	})
 }

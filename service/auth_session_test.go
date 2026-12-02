@@ -2,8 +2,13 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/oauth/company"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -441,4 +446,74 @@ func TestUserAuthVersionInvalidatesExistingSession(t *testing.T) {
 	assert.ErrorIs(t, err, ErrLoginSessionRevoked)
 	_, err = CreateLoginSessionAtAuthVersion(user.Id, identity.UserAuthVersion, "2fa", "127.0.0.1", "test-agent")
 	assert.ErrorIs(t, err, ErrLoginSessionRevoked, "a pending 2FA flow must not survive an auth-version change")
+}
+
+type companyTestTransport func(*http.Request) (*http.Response, error)
+
+func (f companyTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestCompanyCurrentAccess(t *testing.T) {
+	user := setupAuthSessionTestDB(t)
+	useTestSessionSecret(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.CustomOAuthProvider{}, &model.UserOAuthBinding{}))
+	useIndependentAuthSessionRedis(t)
+	provider := model.CustomOAuthProvider{Name: "Company", Slug: common.CompanyProviderSlug, ClientId: common.CompanyClientID, WellKnown: common.CompanyIssuer + "/.well-known/openid-configuration", Enabled: true, AuthStyle: common.AuthStyleCompanyPublicPKCE}
+	require.NoError(t, model.DB.Create(&provider).Error)
+	bundle, err := CreateLoginSession(user.Id, "oauth:company", "", "")
+	require.NoError(t, err)
+	id, err := ParseAccessToken(bundle.AccessToken)
+	require.NoError(t, err)
+	audienceRequest := func() *gin.Context {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/user/self", nil)
+		return c
+	}
+	c := audienceRequest()
+	local, err := ResolveCompanyAccess(c, id)
+	require.NoError(t, err)
+	assert.Nil(t, local)
+	require.NoError(t, model.DB.Create(&model.UserOAuthBinding{UserId: user.Id, ProviderId: provider.Id, ProviderUserId: "123"}).Error)
+	store, err := CompanyStore()
+	require.NoError(t, err)
+	now := time.Now().Unix()
+	grant := common.CompanyGrant{Subject: "123", AccessToken: "test_access", RefreshToken: "test_refresh", IDToken: "test_id", Nonce: "test_nonce", SSOExpiresAt: now + 7200, AccessExpiresAt: now + 3600}
+	require.NoError(t, store.Activate(context.Background(), id.SessionID, id.UserID, now+3600, grant))
+	base := common.CompanyIssuer
+	info := `{"sub":"123","user_id":"123","name":"employee","platform_code":"ai-gateway","resource_codes":["platform_account","platform_admin"]}`
+	n := 0
+	status := 200
+	original := CompanyProtocol
+	t.Cleanup(func() { CompanyProtocol = original })
+	CompanyProtocol = company.NewClient(&http.Client{Transport: companyTestTransport(func(r *http.Request) (*http.Response, error) {
+		body := info
+		responseStatus := status
+		if strings.HasSuffix(r.URL.Path, "openid-configuration") {
+			responseStatus = 200
+			body = fmt.Sprintf(`{"issuer":%q,"authorization_endpoint":%q,"token_endpoint":%q,"userinfo_endpoint":%q,"jwks_uri":%q,"response_types_supported":["code"],"scopes_supported":["openid","profile"],"id_token_signing_alg_values_supported":["RS256"],"code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"]}`, base, base+"/authorize", base+"/token", base+"/userinfo", base+"/jwks")
+		} else {
+			require.Equal(t, "Bearer test_access", r.Header.Get("Authorization"))
+			n++
+		}
+		return &http.Response{StatusCode: responseStatus, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+	})})
+	c = audienceRequest()
+	sub, err := ResolveCompanyAccess(c, id)
+	require.NoError(t, err)
+	assert.Equal(t, []common.CompanyCapability{common.CompanyPersonalRead, common.CompanyKeyIssue}, sub.Capabilities())
+	_, err = ResolveCompanyAccess(c, id)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	info = strings.ReplaceAll(info, `,"platform_admin"`, "")
+	sub, err = ResolveCompanyAccess(audienceRequest(), id)
+	require.NoError(t, err)
+	assert.Equal(t, []common.CompanyCapability{common.CompanyPersonalRead}, sub.Capabilities())
+	info = strings.ReplaceAll(info, `"platform_account"`, "")
+	sub, err = ResolveCompanyAccess(audienceRequest(), id)
+	require.NoError(t, err)
+	assert.Equal(t, []common.CompanyCapability{common.CompanyPersonalRead}, sub.Capabilities())
+	status = 503
+	_, err = ResolveCompanyAccess(audienceRequest(), id)
+	require.ErrorIs(t, err, common.CompanyAuthUnavailable)
+	_, _, err = ValidateLoginSession(id)
+	require.NoError(t, err)
 }

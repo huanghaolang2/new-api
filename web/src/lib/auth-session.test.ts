@@ -17,17 +17,23 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient } from '@tanstack/react-query'
+import axios from 'axios'
 import { afterEach, describe, expect, test } from 'vitest'
 
 import { useAuthStore, type AuthBundle } from '../stores/auth-store'
+import { canOpenCompanyPage } from './admin-permissions'
 import {
   applyAuthRotation,
   bootstrapAuthentication,
   clearAuthenticatedClientState,
   createRefreshRunner,
+  dashboardAccessEpoch,
+  syncCompanyAccess,
   isAuthBundle,
   type AuthRefreshRuntime,
 } from './auth-session'
+import { CompanyAccess } from './company-access'
+import { api } from './http-client'
 
 const bundle: AuthBundle = {
   access_token: 'access-token',
@@ -323,4 +329,103 @@ describe('authentication session coordination', () => {
       undefined
     )
   })
+})
+
+test('removes company permissions on a confirmed self denial while retaining sign-out and rejecting stale data', async () => {
+  const auth = useAuthStore.getState().auth
+  const user = {
+    ...bundle.user,
+    permissions: { company_access: [CompanyAccess.PersonalRead, CompanyAccess.KeyIssue] },
+  }
+  auth.setBundle({ ...bundle, user })
+  expect(canOpenCompanyPage(user, '/oauth/plugin/upstream/callback')).toBe(false)
+  expect(canOpenCompanyPage(user, '/models/deployments')).toBe(false)
+  expect(canOpenCompanyPage(user, '/playground')).toBe(false)
+  const start = dashboardAccessEpoch()
+  const failure = new axios.AxiosError('Denied')
+  Object.assign(failure, { response: { status: 403 } })
+  let count = 0
+  const read = () => {
+    count++
+    return Promise.reject(failure)
+  }
+  await Promise.all([syncCompanyAccess(read), syncCompanyAccess(read)])
+  expect(count).toBe(1)
+  const current = useAuthStore.getState().auth
+  expect(current.session?.sid).toBe(bundle.session.sid)
+  expect(current.user?.permissions?.company_access).toEqual([])
+  expect(current.user).not.toHaveProperty('quota')
+  expect(canOpenCompanyPage(current.user, '/channels')).toBe(false)
+  expect(canOpenCompanyPage(current.user, '/security')).toBe(true)
+  expect(dashboardAccessEpoch()).toBeGreaterThan(start)
+})
+
+test('a late company self response never restores the previous account or its privileges', async () => {
+  const user = {
+    ...bundle.user,
+    permissions: { company_access: [CompanyAccess.PersonalRead, CompanyAccess.KeyIssue] },
+  }
+  useAuthStore.getState().auth.setBundle({ ...bundle, user })
+  let resolveProfile!: (data: { data: unknown }) => void
+  const profile = new Promise<{ data: unknown }>((resolve) => {
+    resolveProfile = resolve
+  })
+  const lookup = syncCompanyAccess(() => profile)
+  const nextUser = {
+    ...user,
+    id: 100,
+    username: 'next-user',
+    permissions: { company_access: [CompanyAccess.PersonalRead] },
+  }
+  useAuthStore.getState().auth.setBundle({
+    ...bundle,
+    session: { ...bundle.session, sid: 'next' },
+    user: nextUser,
+  })
+  resolveProfile({ data: { success: true, data: user } })
+  await lookup
+  expect(useAuthStore.getState().auth.user).toBe(nextUser)
+})
+
+test('a denied company mutation synchronises the same session once without replaying the operation', async () => {
+  const operator = {
+    ...bundle.user,
+    permissions: {
+      company_access: [CompanyAccess.KeyIssue, CompanyAccess.PersonalRead],
+    },
+  }
+  const employee = {
+    ...operator,
+    permissions: { company_access: [CompanyAccess.PersonalRead] },
+  }
+  useAuthStore.getState().auth.setBundle({ ...bundle, user: operator })
+  const adapter = api.defaults.adapter
+  const requests: string[] = []
+  api.defaults.adapter = async (config) => {
+    requests.push(config.url ?? '')
+    const response = {
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      config,
+      data: { success: true, data: employee },
+    }
+    if (config.url === '/api/user/self') return response
+    throw new axios.AxiosError('Forbidden', undefined, config, undefined, {
+      ...response,
+      status: 403,
+    })
+  }
+  try {
+    await expect(
+      api.post('/api/channel/42/status', { status: 2 })
+    ).rejects.toThrow()
+    expect(requests).toEqual(['/api/channel/42/status', '/api/user/self'])
+    expect(
+      useAuthStore.getState().auth.user?.permissions?.company_access
+    ).toEqual([CompanyAccess.PersonalRead])
+    expect(useAuthStore.getState().auth.session?.sid).toBe(bundle.session.sid)
+  } finally {
+    api.defaults.adapter = adapter
+  }
 })

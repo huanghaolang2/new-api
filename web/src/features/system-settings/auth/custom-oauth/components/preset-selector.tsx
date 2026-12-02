@@ -16,17 +16,21 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Combobox } from '@/components/ui/combobox'
 import { useState } from 'react'
 import type { UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
+import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-
 import { SettingsControlGroup } from '../../../components/settings-form-layout'
-import { OAUTH_PRESETS, type CustomOAuthFormValues } from '../types'
+import {
+  companyProviderPreset,
+  OAuthAuthStyle,
+  OAUTH_PRESETS,
+  type CustomOAuthFormValues,
+} from '../types'
 
 type PresetSelectorProps = {
   form: UseFormReturn<CustomOAuthFormValues>
@@ -39,8 +43,22 @@ export function PresetSelector(props: PresetSelectorProps) {
 
   const handlePresetChange = (presetKey: string) => {
     setSelectedPreset(presetKey)
+    if (presetKey === companyProviderPreset.slug) {
+      props.form.reset({ ...companyProviderPreset })
+      return
+    }
     const preset = OAUTH_PRESETS.find((p) => p.key === presetKey)
     if (!preset) return
+    if (
+      props.form.getValues('auth_style') === OAuthAuthStyle.CompanyPublicPKCE
+    ) {
+      props.form.reset({
+        ...companyProviderPreset,
+        auth_style: OAuthAuthStyle.Auto,
+        client_id: '',
+        well_known: '',
+      })
+    }
 
     // Auto-fill name, slug, icon, and field mappings immediately
     props.form.setValue('name', preset.name, { shouldDirty: true })
@@ -109,22 +127,35 @@ export function PresetSelector(props: PresetSelectorProps) {
         <div className='space-y-1.5'>
           <Label>{t('Preset Template')}</Label>
           <Combobox
- options={OAUTH_PRESETS.map((preset) => ({ value: preset.key, label: preset.name }))}
- value={selectedPreset}
- onValueChange={(value) => { if (value !== null) handlePresetChange(value) }}
- aria-label={t('Select preset')}
- placeholder={t('Select preset')}
- className='w-full'
-/>
-        </div>
-        <div className='space-y-1.5'>
-          <Label>{t('Base URL')}</Label>
-          <Input
-            placeholder={t('https://your-server.example.com')}
-            value={baseUrl}
-            onChange={(e) => handleBaseUrlChange(e.target.value)}
+            options={[
+              {
+                value: companyProviderPreset.slug,
+                label: t('Company sign-in'),
+              },
+              ...OAUTH_PRESETS.map((preset) => ({
+                value: preset.key,
+                label: preset.name,
+              })),
+            ]}
+            value={selectedPreset}
+            onValueChange={(value) => {
+              if (value !== null) handlePresetChange(value)
+            }}
+            aria-label={t('Select preset')}
+            placeholder={t('Select preset')}
+            className='w-full'
           />
         </div>
+        {selectedPreset !== companyProviderPreset.slug && (
+          <div className='space-y-1.5'>
+            <Label>{t('Base URL')}</Label>
+            <Input
+              placeholder={t('https://your-server.example.com')}
+              value={baseUrl}
+              onChange={(e) => handleBaseUrlChange(e.target.value)}
+            />
+          </div>
+        )}
       </div>
     </SettingsControlGroup>
   )

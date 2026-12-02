@@ -57,6 +57,7 @@ import {
   ADMIN_PERMISSION_RESOURCES,
   hasPermission,
 } from '@/lib/admin-permissions'
+import { isCompanyUser } from '@/lib/company-access'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
@@ -88,6 +89,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const { setOpen, setCurrentRow, upstream } = useChannels()
   const queryClient = useQueryClient()
   const currentUser = useAuthStore((s) => s.auth.user)
+  const company = isCompanyUser(currentUser)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [isTesting, setIsTesting] = useState(false)
   const [isTogglingStatus, setIsTogglingStatus] = useState(false)
@@ -286,63 +288,74 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
           </DropdownMenuItem>
 
           {/* Query Balance */}
-          {balanceQueryable && (
-            <DropdownMenuItem onClick={handleQueryBalance}>
-              {t('Query Balance')}
+          {!company && (
+            <>
+              {balanceQueryable && (
+                <DropdownMenuItem onClick={handleQueryBalance}>
+                  {t('Query Balance')}
+                  <DropdownMenuShortcut>
+                    <DollarSign size={16} />
+                  </DropdownMenuShortcut>
+                </DropdownMenuItem>
+              )}
+
+              {/* Fetch Models */}
+              <DropdownMenuItem onClick={handleFetchModels}>
+                {t('Fetch Models')}
+                <DropdownMenuShortcut>
+                  <Download size={16} />
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
+
+              {/* Detect Upstream Updates (only for fetchable channel types) */}
+              {modelFetchable && (
+                <DropdownMenuItem
+                  onClick={() => upstream.detectChannelUpdates(channel)}
+                >
+                  {t('Upstream Updates')}
+                  <DropdownMenuShortcut>
+                    <RefreshCw size={16} />
+                  </DropdownMenuShortcut>
+                </DropdownMenuItem>
+              )}
+
+              {/* Ollama Models (only for Ollama channels) */}
+              {channel.type === 4 && (
+                <DropdownMenuItem onClick={handleManageOllamaModels}>
+                  {t('Manage Ollama Models')}
+                  <DropdownMenuShortcut>
+                    <Boxes size={16} />
+                  </DropdownMenuShortcut>
+                </DropdownMenuItem>
+              )}
+
+              <DropdownMenuSeparator />
+
+              {/* Copy Channel */}
+              <DropdownMenuItem
+                disabled={!canEditSensitive}
+                onClick={canEditSensitive ? handleCopy : undefined}
+              >
+                {t('Copy Channel')}
+                <DropdownMenuShortcut>
+                  <Copy size={16} />
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
+              {!canEditSensitive && (
+                <DropdownMenuItem disabled className='text-xs normal-case'>
+                  {t('No permission to perform this action')}
+                </DropdownMenuItem>
+              )}
+            </>
+          )}
+          {company && (
+            <DropdownMenuItem onClick={handleFetchModels}>
+              {t('Fetch Models')}
               <DropdownMenuShortcut>
-                <DollarSign size={16} />
+                <Download size={16} />
               </DropdownMenuShortcut>
             </DropdownMenuItem>
           )}
-
-          {/* Fetch Models */}
-          <DropdownMenuItem onClick={handleFetchModels}>
-            {t('Fetch Models')}
-            <DropdownMenuShortcut>
-              <Download size={16} />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
-
-          {/* Detect Upstream Updates (only for fetchable channel types) */}
-          {modelFetchable && (
-            <DropdownMenuItem
-              onClick={() => upstream.detectChannelUpdates(channel)}
-            >
-              {t('Upstream Updates')}
-              <DropdownMenuShortcut>
-                <RefreshCw size={16} />
-              </DropdownMenuShortcut>
-            </DropdownMenuItem>
-          )}
-
-          {/* Ollama Models (only for Ollama channels) */}
-          {channel.type === 4 && (
-            <DropdownMenuItem onClick={handleManageOllamaModels}>
-              {t('Manage Ollama Models')}
-              <DropdownMenuShortcut>
-                <Boxes size={16} />
-              </DropdownMenuShortcut>
-            </DropdownMenuItem>
-          )}
-
-          <DropdownMenuSeparator />
-
-          {/* Copy Channel */}
-          <DropdownMenuItem
-            disabled={!canEditSensitive}
-            onClick={canEditSensitive ? handleCopy : undefined}
-          >
-            {t('Copy Channel')}
-            <DropdownMenuShortcut>
-              <Copy size={16} />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
-          {!canEditSensitive && (
-            <DropdownMenuItem disabled className='text-xs normal-case'>
-              {t('No permission to perform this action')}
-            </DropdownMenuItem>
-          )}
-
           {/* Manage Keys (only for multi-key channels) */}
           {isMultiKey && (
             <DropdownMenuItem onClick={handleManageKeys}>
@@ -353,23 +366,27 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             </DropdownMenuItem>
           )}
 
-          <DropdownMenuSeparator />
+          {!company && (
+            <>
+              <DropdownMenuSeparator />
 
-          {/* Delete */}
-          <DropdownMenuItem
-            disabled={!canEditSensitive}
-            onSelect={(e) => {
-              e.preventDefault()
-              if (!canEditSensitive) return
-              setDeleteConfirmOpen(true)
-            }}
-            className='text-destructive focus:text-destructive'
-          >
-            {t('Delete')}
-            <DropdownMenuShortcut>
-              <Trash2 size={16} />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
+              {/* Delete */}
+              <DropdownMenuItem
+                disabled={!canEditSensitive}
+                onSelect={(e) => {
+                  e.preventDefault()
+                  if (!canEditSensitive) return
+                  setDeleteConfirmOpen(true)
+                }}
+                className='text-destructive focus:text-destructive'
+              >
+                {t('Delete')}
+                <DropdownMenuShortcut>
+                  <Trash2 size={16} />
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
 

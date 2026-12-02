@@ -62,7 +62,18 @@ func authHelper(c *gin.Context, minRole int) {
 		abortWithWebMessage(c, http.StatusUnauthorized, "AUTH_USER_DISABLED", common.NewMessage("User has been banned"))
 		return
 	}
-	if user.Role < minRole {
+	subject, accessErr := service.ResolveCompanyAccess(c, identity)
+	if accessErr != nil {
+		RejectCompanyRequest(c, user.Id, user.Role, accessErr)
+		return
+	}
+	if subject != nil {
+		if useAccessToken || minRole >= common.RoleRootUser || !companyRouteAllowed(c, subject) {
+			RejectCompanyRequest(c, user.Id, user.Role, common.CompanyAccessDenied)
+			return
+		}
+		c.Set(companySubjectContext, subject)
+	} else if user.Role < minRole {
 		abortWithWebMessage(c, http.StatusForbidden, "AUTH_INSUFFICIENT_PRIVILEGE", common.NewMessage("Unauthorized, insufficient privileges"))
 		return
 	}
@@ -409,9 +420,7 @@ func writeDashboardAuthError(c *gin.Context, err error) {
 
 func RequirePermission(permission authz.Permission) func(c *gin.Context) {
 	return func(c *gin.Context) {
-		role := c.GetInt("role")
-		userID := c.GetInt("id")
-		if authz.Can(userID, role, permission) {
+		if CanDashboardPermission(c, permission) {
 			c.Next()
 			return
 		}

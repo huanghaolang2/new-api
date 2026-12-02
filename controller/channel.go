@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
@@ -826,11 +827,15 @@ func AddChannel(c *gin.Context) {
 		return
 	}
 
+	if addChannelRequest.Channel != nil && middleware.CompanyConsoleSubject(c) != nil && !companyLoginPluginsAllowed(addChannelRequest.Channel.GetSetting()) {
+		middleware.RejectCompanyRequest(c, c.GetInt("id"), c.GetInt("role"), common.CompanyAccessDenied)
+		return
+	}
 	// Binding a plugin needs the same permission on a New API channel as the
 	// type-61 channel dedicated to it.
 	if addChannelRequest.Channel != nil &&
 		(addChannelRequest.Channel.Type == constant.ChannelTypeTaskPlugin || len(addChannelRequest.Channel.GetSetting().TaskPluginBindings()) > 0) &&
-		!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.TaskPluginBind) {
+		!middleware.CanDashboardPermission(c, authz.TaskPluginBind) {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"message": "task plugin channels require the task_plugin.bind permission",
@@ -1125,7 +1130,7 @@ func EditTagChannels(c *gin.Context) {
 		return
 	}
 	if (channelTag.ParamOverride != nil || channelTag.HeaderOverride != nil) &&
-		!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelSensitiveWrite) {
+		!middleware.CanDashboardPermission(c, authz.ChannelSensitiveWrite) {
 		common.ApiErrorT(c, "Unauthorized, insufficient privileges")
 		return
 	}
@@ -1236,9 +1241,13 @@ func UpdateChannel(c *gin.Context) {
 		return
 	}
 	clearChannelReadOnlyFields(&channel, requestData)
+	if middleware.CompanyConsoleSubject(c) != nil && !companyLoginPluginsAllowed(channel.GetSetting()) {
+		middleware.RejectCompanyRequest(c, c.GetInt("id"), c.GetInt("role"), common.CompanyAccessDenied)
+		return
+	}
 
 	if channel.Type == constant.ChannelTypeTaskPlugin &&
-		!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.TaskPluginBind) {
+		!middleware.CanDashboardPermission(c, authz.TaskPluginBind) {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"message": "task plugin channels require the task_plugin.bind permission",
@@ -1272,7 +1281,7 @@ func UpdateChannel(c *gin.Context) {
 	// administrators without it can still edit the rest of a gateway channel.
 	if settingProvided &&
 		!slices.Equal(channel.GetSetting().TaskPluginBindings(), originChannel.GetSetting().TaskPluginBindings()) &&
-		!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.TaskPluginBind) {
+		!middleware.CanDashboardPermission(c, authz.TaskPluginBind) {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"message": "task plugin channels require the task_plugin.bind permission",
@@ -1284,7 +1293,7 @@ func UpdateChannel(c *gin.Context) {
 	channel.ChannelInfo = originChannel.ChannelInfo
 
 	if channelHasSensitiveChanges(&channel, originChannel, requestData) &&
-		!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelSensitiveWrite) {
+		!middleware.CanDashboardPermission(c, authz.ChannelSensitiveWrite) {
 		common.ApiErrorT(c, "Unauthorized, insufficient privileges")
 		return
 	}
@@ -1839,7 +1848,7 @@ func CopyChannel(c *gin.Context) {
 		return
 	}
 	if (origin.Type == constant.ChannelTypeTaskPlugin || len(origin.GetSetting().TaskPluginBindings()) > 0) &&
-		!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.TaskPluginBind) {
+		!middleware.CanDashboardPermission(c, authz.TaskPluginBind) {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "task plugin channels require the task_plugin.bind permission"})
 		return
 	}
@@ -1919,6 +1928,10 @@ func ManageMultiKeys(c *gin.Context) {
 		return
 	}
 
+	if middleware.CompanyConsoleSubject(c) != nil && request.Action != "get_key_status" {
+		middleware.RejectCompanyRequest(c, c.GetInt("id"), c.GetInt("role"), common.CompanyAccessDenied)
+		return
+	}
 	// Key status shares channel_info with the polling cursor and
 	// UpdateChannelStatus; read and write it under the same lock.
 	lock := model.GetChannelPollingLock(request.ChannelId)
@@ -1936,7 +1949,7 @@ func ManageMultiKeys(c *gin.Context) {
 		return
 	}
 	if multiKeyActionRequiresSensitiveWrite(request.Action) &&
-		!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelSensitiveWrite) {
+		!middleware.CanDashboardPermission(c, authz.ChannelSensitiveWrite) {
 		common.ApiErrorT(c, "Unauthorized, insufficient privileges")
 		return
 	}
@@ -2004,6 +2017,8 @@ func ManageMultiKeys(c *gin.Context) {
 			keyPreview := key
 			if preview, ok := service.PluginCredentialPreview(key); ok {
 				keyPreview = preview
+			} else if middleware.CompanyConsoleSubject(c) != nil {
+				keyPreview = model.MaskTokenKey(key)
 			} else if len(key) > 10 {
 				keyPreview = key[:10] + "..."
 			}
@@ -2612,4 +2627,16 @@ func OllamaVersion(c *gin.Context) {
 			"version": version,
 		},
 	})
+}
+
+// Company admins bind only already registered upstream account-login plugins.
+// The shared task_plugin.bind capability also covers unrelated plugin types.
+func companyLoginPluginsAllowed(settings dto.ChannelSettings) bool {
+	for _, key := range settings.TaskPluginBindings() {
+		plugin, ok := jsplugin.DefaultRegistry.Get(key)
+		if !ok || !plugin.HasProviderHook("login") {
+			return false
+		}
+	}
+	return true
 }

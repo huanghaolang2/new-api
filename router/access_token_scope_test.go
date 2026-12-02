@@ -46,6 +46,7 @@ var accessTokenExemptRoutes = []string{
 	"POST /api/user/login",
 	"POST /api/user/login/2fa",
 	"POST /api/user/login/verify",
+	"POST /api/user/login/verify/cancel",
 	"POST /api/user/login/passkey/begin",
 	"POST /api/user/login/passkey/finish",
 	"POST /api/user/passkey/login/begin",
@@ -148,7 +149,7 @@ func TestAccessTokenRouteRulesCoverEveryDashboardRoute(t *testing.T) {
 
 func TestDashboardPerfMetricsRequiresAdminReadAccess(t *testing.T) {
 	setupRelayRouterTestDB(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}, &model.PerfMetric{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}, &model.PerfMetric{}, &model.UserOAuthBinding{}, &model.CustomOAuthProvider{}))
 	engine := gin.New()
 	SetApiRouter(engine)
 	for _, tc := range []struct {

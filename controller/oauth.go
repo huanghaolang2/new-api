@@ -3,6 +3,7 @@ package controller
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -11,10 +12,13 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/companysession"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -58,6 +62,14 @@ func GenerateOAuthCode(c *gin.Context) {
 		(request.Intent != model.AuthFlowIntentLogin && request.Aff != "") ||
 		(request.Intent != model.AuthFlowIntentVerify && (request.Scope != "" || len(request.Context) != 0)) {
 		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if gp, ok := oauth.GetProvider(request.Provider).(*oauth.GenericOAuthProvider); ok && gp.GetConfig().IsCompanyOIDC() {
+		if request.Intent != model.AuthFlowIntentLogin || request.Aff != "" {
+			companyFailure(c, common.CompanyAccessDenied, "intent", 0)
+			return
+		}
+		companyAuthorization(c, gp.GetConfig(), "", "", "")
 		return
 	}
 	userID := 0
@@ -148,6 +160,12 @@ func HandleOAuth(c *gin.Context) {
 	provider := oauth.GetProvider(providerName)
 	if provider == nil {
 		writeAccountStatusError(c, http.StatusBadRequest, "Unknown OAuth provider")
+		return
+	}
+
+	if gp, ok := provider.(*oauth.GenericOAuthProvider); ok && gp.GetConfig().IsCompanyOIDC() {
+		setAuthNoStore(c)
+		companyCallback(c, gp.GetConfig())
 		return
 	}
 
@@ -628,4 +646,219 @@ func handleOAuthError(c *gin.Context, err error) {
 	default:
 		writeSecurityOperationError(c, err)
 	}
+}
+
+// companyAuthorization starts a new recovery round, or replaces the single
+// failed attempt in the authenticated browser's existing round.
+func companyAuthorization(c *gin.Context, provider *model.CustomOAuthProvider, browser, oldState, ticket string) {
+	if !provider.Enabled {
+		companyFailure(c, common.CompanyAccessDenied, "provider_disabled", 0)
+		return
+	}
+	store, err := service.CompanyStore()
+	if err != nil {
+		companyFailure(c, err, "store", 0)
+		return
+	}
+	redirect := strings.TrimRight(system_setting.ServerAddress, "/") + "/oauth/" + common.CompanyProviderSlug
+	until := time.Now().Add(oauthAuthFlowTTL)
+	state, _, err := model.CreateAuthFlow(model.AuthFlowCreate{Purpose: model.AuthFlowPurposeOAuth, Provider: common.CompanyProviderSlug, Intent: model.AuthFlowIntentLogin, ExpiresAt: until})
+	if err != nil {
+		companyFailure(c, common.CompanyAuthUnavailable, "start", 0)
+		return
+	}
+	var attempt companysession.Attempt
+	if oldState == "" {
+		browser, attempt, err = store.Start(c.Request.Context(), state, provider.Id, redirect, until.Unix())
+	} else {
+		attempt, err = store.Retry(c.Request.Context(), browser, oldState, ticket, state, until.Unix())
+	}
+	if err != nil {
+		companyFailure(c, err, "start", 0)
+		return
+	}
+	if attempt.Status == companysession.Stopped {
+		companyFailure(c, common.CompanySessionInvalid, "recovery_stopped", 0)
+		return
+	}
+	location, err := service.CompanyProtocol.AuthorizationURL(c.Request.Context(), state, attempt.Nonce, attempt.Verifier, attempt.RedirectURI)
+	if err != nil {
+		companyFailure(c, err, "discovery", 0)
+		return
+	}
+	if oldState == "" {
+		http.SetCookie(c.Writer, companysession.BrowserCookie(browser, common.SessionCookieSecure))
+	}
+	response := gin.H{"flow_token": state, "expires_at": attempt.ExpiresAt, "authorization_url": location}
+	if oldState != "" {
+		response["company_recovery"] = "reauthorize"
+	}
+	setAuthNoStore(c)
+	common.ApiSuccess(c, response)
+}
+
+// companyFailure logs a closed set of stage/error labels; upstream bodies,
+// callbacks and credentials must never be present in error messages.
+func companyFailure(c *gin.Context, err error, stage string, userID int) {
+	status, code := service.CompanyHTTPError(err)
+	logger.LogWarn(c.Request.Context(), fmt.Sprintf("Company OIDC %s failed: %s (user_id=%d)", stage, code, userID))
+	setAuthNoStore(c)
+	c.JSON(status, gin.H{"success": false, "code": code, "message": http.StatusText(status)})
+}
+
+func companyCallback(c *gin.Context, provider *model.CustomOAuthProvider) {
+	ctx := c.Request.Context()
+	if !provider.Enabled {
+		companyFailure(c, common.CompanyAccessDenied, "provider_disabled", 0)
+		return
+	}
+	store, err := service.CompanyStore()
+	if err != nil {
+		companyFailure(c, err, "store", 0)
+		return
+	}
+	browser, _ := c.Cookie(companysession.CookieName)
+	state := c.Query("state")
+	a, err := store.Claim(ctx, browser, state)
+	if err != nil {
+		companyFailure(c, err, "callback", 0)
+		return
+	}
+	switch a.Status {
+	case companysession.Completed:
+		if a.ProviderID != provider.Id {
+			companyFailure(c, common.CompanyAccessDenied, "result", 0)
+			return
+		}
+		if c.GetHeader("Authorization") == "" {
+			common.ApiSuccess(c, gin.H{"company_recovery": "check_session"})
+			return
+		}
+		raw, ok := dashboardBearer(c.GetHeader("Authorization"))
+		if !ok {
+			companyFailure(c, common.CompanyAccessDenied, "result", 0)
+			return
+		}
+		id, err := service.ParseAccessToken(raw)
+		if err != nil || id.SessionID != a.SID || id.UserID != a.UserID {
+			companyFailure(c, common.CompanyAccessDenied, "result", 0)
+			return
+		}
+		if _, _, err := service.ValidateLoginSession(id); err != nil {
+			companyFailure(c, common.CompanySessionInvalid, "result", id.UserID)
+			return
+		}
+		subject, err := service.ResolveCompanyAccess(c, id)
+		if err != nil {
+			companyFailure(c, err, "result", id.UserID)
+			return
+		}
+		if subject == nil {
+			companyFailure(c, common.CompanySessionInvalid, "result", id.UserID)
+			return
+		}
+		common.ApiSuccess(c, gin.H{"company_recovery": "already_completed"})
+		return
+	case companysession.Claimed, companysession.Expired:
+		if a.ProviderID != provider.Id || a.RedirectURI != strings.TrimRight(system_setting.ServerAddress, "/")+"/oauth/"+common.CompanyProviderSlug {
+			_ = store.Stop(ctx, browser, state, a.Ticket)
+			companyFailure(c, common.CompanyAuthUnavailable, "configuration", 0)
+			return
+		}
+	default:
+		companyFailure(c, common.CompanyAccessDenied, "inactive_attempt", 0)
+		return
+	}
+	providerError := c.Query("error")
+	if providerError != "" && providerError != "login_required" {
+		_ = store.Stop(ctx, browser, state, a.Ticket)
+		if providerError == "access_denied" {
+			companyFailure(c, common.CompanyAccessDenied, "authorization", 0)
+		} else {
+			companyFailure(c, common.CompanyAuthUnavailable, "authorization", 0)
+		}
+		return
+	}
+	if a.Status == companysession.Expired {
+		logger.LogWarn(ctx, "Company OIDC authorization attempt expired")
+		companyAuthorization(c, provider, browser, state, a.Ticket)
+		return
+	}
+	_, err = model.ConsumeAuthFlow(state, model.AuthFlowMatch{Purpose: model.AuthFlowPurposeOAuth, Provider: common.CompanyProviderSlug, Intent: model.AuthFlowIntentLogin})
+	if errors.Is(err, model.ErrAuthFlowExpired) || err == nil && providerError == "login_required" {
+		if providerError == "login_required" {
+			logger.LogWarn(ctx, "Company OIDC issuer requested a fresh login")
+		} else {
+			logger.LogWarn(ctx, "Company OIDC callback transaction expired")
+		}
+		companyAuthorization(c, provider, browser, state, a.Ticket)
+		return
+	}
+	if err != nil {
+		_ = store.Stop(ctx, browser, state, a.Ticket)
+		if errors.Is(err, model.ErrAuthFlowConsumed) || errors.Is(err, model.ErrAuthFlowInvalid) {
+			err = common.CompanyAccessDenied
+		} else {
+			err = common.CompanyAuthUnavailable
+		}
+		companyFailure(c, err, "transaction", 0)
+		return
+	}
+	if c.Query("code") == "" {
+		_ = store.Stop(ctx, browser, state, a.Ticket)
+		companyFailure(c, common.CompanyAccessDenied, "code", 0)
+		return
+	}
+	grant, subject, err := service.CompanyProtocol.Exchange(ctx, c.Query("code"), a.Nonce, a.Verifier, a.RedirectURI)
+	if errors.Is(err, common.CompanySessionInvalid) {
+		companyAuthorization(c, provider, browser, state, a.Ticket)
+		return
+	}
+	if err != nil {
+		_ = store.Stop(ctx, browser, state, a.Ticket)
+		companyFailure(c, err, "exchange", 0)
+		return
+	}
+	logger.LogInfo(ctx, fmt.Sprintf("Company OIDC UserInfo verified (resource_code_count=%d, platform_admin=%t)", len(subject.ResourceCodes), slices.Contains(subject.ResourceCodes, common.CompanyPlatformAdmin)))
+	user, err := model.FindOrCreateCompanyUser(provider.Id, subject)
+	if err != nil {
+		_ = store.Stop(ctx, browser, state, a.Ticket)
+		companyFailure(c, err, "binding", 0)
+		return
+	}
+	logger.LogInfo(ctx, fmt.Sprintf("Company OIDC binding verified (user_id=%d, provider_id=%d)", user.Id, provider.Id))
+	method := "oauth:" + common.CompanyProviderSlug
+	c.Set("login_method", method)
+	challenge, err := service.StartLoginVerification(user, method, nil)
+	if err != nil {
+		_ = store.Stop(ctx, browser, state, a.Ticket)
+		writeSecurityOperationError(c, err)
+		return
+	}
+	if challenge != nil {
+		if err = store.StageChallenge(ctx, browser, state, a.Ticket, challenge.FlowToken, user.Id, challenge.ExpiresAt, grant); err != nil {
+			companyFailure(c, err, "challenge_start", user.Id)
+			return
+		}
+		common.ApiSuccess(c, challenge)
+		return
+	}
+	current, err := model.GetSelfUserById(user.Id)
+	if err != nil {
+		_ = store.Stop(ctx, browser, state, a.Ticket)
+		companyFailure(c, common.CompanyAuthUnavailable, "profile", user.Id)
+		return
+	}
+	bundle, err := service.CreateLoginSessionAtAuthVersion(user.Id, user.AuthVersion, method, c.ClientIP(), c.Request.UserAgent())
+	if err != nil {
+		_ = store.Stop(ctx, browser, state, a.Ticket)
+		writeAuthSessionError(c, err)
+		return
+	}
+	if err = store.FinishLogin(ctx, browser, state, a.Ticket, bundle.Session.SID, user.Id, bundle.Session.ExpiresAt, grant); err != nil {
+		_, _ = model.RevokeUserSession(user.Id, bundle.Session.SID, "company_attach_failed")
+		companyFailure(c, err, "attach", user.Id)
+		return
+	}
+	writeVerifiedLogin(c, current, bundle, &subject)
 }

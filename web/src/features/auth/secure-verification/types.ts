@@ -18,6 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { AuthBundle } from '@/stores/auth-store'
 
+import type { OAuthLoginMode } from '../types'
+
 export type VerificationMethod =
   | '2fa'
   | 'passkey'
@@ -130,6 +132,7 @@ export type RequestVerificationOptions = VerificationOperation & {
 
 export interface LoginChallenge {
   require_verification: true
+  login_mode?: OAuthLoginMode
   flow_token: string
   expires_at: number
   methods: VerificationRequirements['methods']

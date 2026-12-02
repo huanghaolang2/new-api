@@ -38,6 +38,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
+import { useIsCompanyUser } from '@/lib/admin-permissions'
 import { formatTimestampToDate } from '@/lib/format'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { createServerError } from '@/lib/server-error-message'
@@ -52,6 +53,7 @@ import { useModels } from './models-provider'
 const route = getRouteApi('/_authenticated/models/$section')
 
 export function VendorsTable() {
+  const company = useIsCompanyUser()
   const { t } = useTranslation()
   const navigate = useNavigate()
   const { setCurrentVendor, setOpen } = useModels()
@@ -206,17 +208,19 @@ export function VendorsTable() {
             >
               {t('Edit')}
             </DropdownMenuItem>
-            <DropdownMenuItem
-              variant='destructive'
-              onClick={() =>
-                setOperation({
-                  action: 'delete',
-                  vendor_ids: [row.original.id],
-                })
-              }
-            >
-              {t('Delete')}
-            </DropdownMenuItem>
+            {!company && (
+              <DropdownMenuItem
+                variant='destructive'
+                onClick={() =>
+                  setOperation({
+                    action: 'delete',
+                    vendor_ids: [row.original.id],
+                  })
+                }
+              >
+                {t('Delete')}
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       ),
@@ -228,7 +232,7 @@ export function VendorsTable() {
     totalCount: query.data?.total ?? 0,
     getRowId: (vendor) => String(vendor.id),
     ...state,
-    enableRowSelection: true,
+    enableRowSelection: !company,
     manualPagination: true,
     manualFiltering: true,
     initialColumnVisibility: {
@@ -252,7 +256,7 @@ export function VendorsTable() {
     <>
       <DataTablePage
         showMobileBulkActions
-        mobileProps={{ enableRowSelection: true }}
+        mobileProps={{ enableRowSelection: !company }}
         table={table}
         columns={columns}
         isLoading={query.isLoading}
@@ -276,26 +280,28 @@ export function VendorsTable() {
           ],
         }}
         bulkActions={
-          <DataTableBulkActions table={table} entityName={t('vendor')}>
-            <Button
-              variant='outline'
-              size='sm'
-              onClick={() =>
-                setOperation({ action: 'merge', vendor_ids: selectedIds })
-              }
-            >
-              {t('Merge vendors')}
-            </Button>
-            <Button
-              variant='destructive'
-              size='sm'
-              onClick={() =>
-                setOperation({ action: 'delete', vendor_ids: selectedIds })
-              }
-            >
-              {t('Delete vendors')}
-            </Button>
-          </DataTableBulkActions>
+          !company && (
+            <DataTableBulkActions table={table} entityName={t('vendor')}>
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={() =>
+                  setOperation({ action: 'merge', vendor_ids: selectedIds })
+                }
+              >
+                {t('Merge vendors')}
+              </Button>
+              <Button
+                variant='destructive'
+                size='sm'
+                onClick={() =>
+                  setOperation({ action: 'delete', vendor_ids: selectedIds })
+                }
+              >
+                {t('Delete vendors')}
+              </Button>
+            </DataTableBulkActions>
+          )
         }
       />
       {operation && (

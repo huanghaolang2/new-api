@@ -45,6 +45,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import zh from '@/i18n/locales/zh.json'
 import { api } from '@/lib/api'
+import { CompanyAccess } from '@/lib/company-access'
+import { parseQuotaFromDollars } from '@/lib/format'
+import { useAuthStore } from '@/stores/auth-store'
 import {
   DEFAULT_CURRENCY_CONFIG,
   useSystemConfigStore,
@@ -55,6 +58,8 @@ import { ApiKeyQuotaCell } from '../api-key-quota-cell'
 import { useApiKeysColumns } from '../api-keys-columns'
 import { ApiKeysProvider } from '../api-keys-provider'
 import { ApiKeysTable } from '../api-keys-table'
+import { CompanyKeyIssue } from '../company-key-issue'
+import { CompanyKeyManager } from '../company-key-manager'
 
 const now = 1_700_000_000_000
 const key = apiKeySchema.parse({
@@ -524,4 +529,273 @@ it('keeps mobile quota readable and opens complete model and IP restrictions by 
   details = await screen.findByRole('dialog')
   expect(within(details).getByText('192.0.2.1')).toBeVisible()
   expect(within(details).getByText('2001:db8::1')).toBeVisible()
+})
+
+it('keeps copying an owned company key available without status or edit actions', async () => {
+  useAuthStore.getState().auth.setUser({
+    id: 1,
+    username: 'employee',
+    role: 1,
+    permissions: { company_access: [CompanyAccess.PersonalRead] },
+  })
+  try {
+    await renderKeysPage()
+    const menu = await screen.findAllByRole('button', { name: 'Open menu' })
+    expect(
+      screen.queryByRole('button', { name: 'Disable' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Edit' })
+    ).not.toBeInTheDocument()
+    await userEvent.setup().click(menu[0])
+    expect(
+      await screen.findByRole('menuitem', { name: 'Copy Key' })
+    ).toBeVisible()
+    expect(
+      screen.queryByRole('menuitem', { name: 'Delete' })
+    ).not.toBeInTheDocument()
+  } finally {
+    useAuthStore.getState().auth.reset()
+  }
+})
+
+it('retries an employee issuance with the same operation ID and displays only the receipt', async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  clients.push(client)
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        recipient_id: '123',
+        recipient_name: 'Employee A',
+        group_ratio: 1,
+        models: [
+          {
+            name: 'model-a',
+            price: {
+              model_name: 'model-a',
+              quota_type: 0,
+              model_ratio: 1,
+              completion_ratio: 1,
+              enable_groups: ['current'],
+              billing_mode: 'tiered_expr',
+              billing_expr:
+                'len < 100 ? tier("short", p * 2) : tier("long", p * 3)',
+            },
+          },
+        ],
+      },
+    },
+  })
+  const post = vi
+    .spyOn(api, 'post')
+    .mockRejectedValueOnce(new Error('Network Error'))
+    .mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          key_id: 10,
+          name: 'work',
+          models: ['model-a'],
+          recipient_name: 'Employee A',
+        },
+      },
+    })
+  const user = userEvent.setup()
+  render(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <CompanyKeyIssue
+          actorId={78}
+          recipient={{ id: '123', name: 'Employee A' }}
+        />
+      </QueryClientProvider>
+    </I18nextProvider>
+  )
+  await user.click(screen.getByRole('button', { name: 'Issue API key' }))
+  const form = within(await screen.findByRole('dialog'))
+  await user.type(form.getByLabelText('Name'), 'work')
+  expect(form.getByRole('button', { name: 'Issue API key' })).toBeDisabled()
+  await user.click(form.getByRole('combobox'))
+  await user.click(await screen.findByRole('option', { name: 'model-a' }))
+  await user.keyboard('{Escape}')
+  await user.click(form.getByText('Billing expression'))
+  expect(
+    form.getByText('len < 100 ? tier("short", p * 2) : tier("long", p * 3)')
+  ).toBeVisible()
+  await user.click(form.getByRole('button', { name: 'Issue API key' }))
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+  await user.click(form.getByRole('button', { name: 'Issue API key' }))
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+  expect(post.mock.calls[0]).toEqual(post.mock.calls[1])
+  expect(post.mock.calls[0][1]).toEqual({
+    recipient_id: '123',
+    name: 'work',
+    models: ['model-a'],
+  })
+  expect(await form.findByText(/work · #10/)).toBeVisible()
+})
+
+it('selects the second identically named employee across pages and revalidates that selection on issue', async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  clients.push(client)
+  const user = userEvent.setup()
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        recipient_id: '42',
+        recipient_name: 'Admin',
+        models: [],
+        group_ratio: 1,
+      },
+    },
+  })
+  const target = '9007199254740993'
+  const post = vi.spyOn(api, 'post').mockImplementation(async (url, body) => {
+    if (url === '/api/company/key-issues/recipients') {
+      const page = (body as { pageNum: number }).pageNum
+      return {
+        data: {
+          success: true,
+          data: {
+            pageNum: page,
+            pageSize: 20,
+            total: 21,
+            records: [{ userId: page === 1 ? '123' : target, name: '王小明' }],
+          },
+        },
+      }
+    }
+    if (url === '/api/company/key-issues/models') {
+      return {
+        data: {
+          success: true,
+          data: {
+            recipient_id: target,
+            recipient_name: '王小明',
+            models: [{ name: 'test-model' }],
+            group_ratio: 1,
+          },
+        },
+      }
+    }
+    return {
+      data: {
+        success: true,
+        data: {
+          recipient_name: '王小明',
+          name: 'project',
+          models: ['test-model'],
+          key_id: 92,
+        },
+      },
+    }
+  })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <CompanyKeyIssue
+          actorId={42}
+          recipient={{ id: 'self', name: 'Admin' }}
+        />
+      </QueryClientProvider>
+    </I18nextProvider>
+  )
+  await user.click(screen.getByRole('button', { name: 'Issue API key' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  await user.click(dialog.getByRole('button', { name: 'Change' }))
+  await user.type(dialog.getByLabelText('Recipient'), '小明')
+  expect(
+    await dialog.findByRole('button', { name: /王小明.*123/ })
+  ).toBeVisible()
+  await user.click(dialog.getByRole('button', { name: 'Next page' }))
+  await user.click(
+    await dialog.findByRole('button', { name: new RegExp(`王小明.*${target}`) })
+  )
+  const selection = { name: '小明', pageNum: 2, pageSize: 20 }
+  expect(post).toHaveBeenCalledWith(
+    '/api/company/key-issues/models',
+    { recipient_id: target, selection },
+    expect.anything()
+  )
+  await user.type(dialog.getByLabelText('Name'), 'project')
+  await user.click(dialog.getByRole('switch', { name: 'Unlimited Quota' }))
+  await user.type(dialog.getByRole('spinbutton'), '2')
+  await user.click(dialog.getByRole('combobox'))
+  await user.click(await screen.findByRole('option', { name: 'test-model' }))
+  await user.keyboard('{Escape}')
+  await user.click(dialog.getByRole('button', { name: 'Issue API key' }))
+  expect(await dialog.findByText(/project · #92/)).toBeVisible()
+  expect(post).toHaveBeenCalledWith(
+    '/api/company/key-issues',
+    {
+      recipient_id: target,
+      selection,
+      name: 'project',
+      remain_quota: parseQuotaFromDollars(2),
+      models: ['test-model'],
+    },
+    expect.anything()
+  )
+})
+
+it('edits another employee’s issued key without copying its secret or changing its wallet', async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  clients.push(client)
+  const row = {
+    key_id: 42,
+    owner_id: 5,
+    recipient_name: 'Employee B',
+    name: 'analytics',
+    model_limits: 'A',
+    unlimited_quota: true,
+    remain_quota: 0,
+    revision: 7,
+  }
+  vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: {
+      success: true,
+      data: url.endsWith('/42')
+        ? { policy: row, available_models: ['A', 'B'] }
+        : { items: [row], total: 1 },
+    },
+  }))
+  const patch = vi
+    .spyOn(api, 'patch')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  render(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <CompanyKeyManager actorId={77} />
+      </QueryClientProvider>
+    </I18nextProvider>
+  )
+  await user.click(
+    screen.getByRole('button', { name: 'Manage issued API keys' })
+  )
+  const d = within(await screen.findByRole('dialog'))
+  expect(await d.findByText('Employee B')).toBeVisible()
+  await user.click(d.getByRole('button', { name: 'Edit' }))
+  await user.click(await d.findByRole('switch', { name: 'Unlimited Quota' }))
+  await user.type(d.getByRole('spinbutton'), '1')
+  await user.click(d.getByRole('combobox'))
+  await user.click(await screen.findByRole('option', { name: 'B' }))
+  await user.keyboard('{Escape}')
+  await user.click(d.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() =>
+    expect(patch).toHaveBeenCalledWith('/api/company/key-issues/managed/42', {
+      revision: 7,
+      remain_quota: parseQuotaFromDollars(1),
+      models: ['A', 'B'],
+    })
+  )
+  expect(await d.findByRole('button', { name: 'Edit' })).toBeVisible()
 })

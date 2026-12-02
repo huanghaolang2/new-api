@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/google/uuid"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -589,6 +593,35 @@ func TestGetTokenKeyRequiresOwnershipAndReturnsFullKey(t *testing.T) {
 	}
 }
 
+func TestCompanyModelKeyOwnershipDatabaseMatrix(t *testing.T) {
+	for _, tc := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(tc.kind, func(t *testing.T) {
+			dsn := os.Getenv(tc.env)
+			if tc.env != "" && dsn == "" {
+				t.Skip(tc.env + " is not configured")
+			}
+			db := modelManagementDB(t, tc.kind, dsn)
+			require.NoError(t, db.AutoMigrate(&model.Token{}))
+			token := seedToken(t, db, 41, "revocation target", "matrix-revocation-target")
+			other := seedToken(t, db, 42, "revocation control", "matrix-revocation-control")
+			id := strconv.Itoa(token.Id)
+			for _, step := range []struct {
+				caller  int
+				success bool
+			}{{other.UserId, false}, {token.UserId, true}, {other.UserId, false}, {token.UserId, true}} {
+				ctx, recorder := newAuthenticatedContext(t, http.MethodDelete, "/api/token/"+id, nil, step.caller)
+				ctx.Params = gin.Params{{Key: "id", Value: id}}
+				DeleteToken(ctx)
+				require.Equal(t, step.success, decodeAPIResponse(t, recorder).Success)
+			}
+			_, err := model.GetTokenByIds(token.Id, token.UserId)
+			assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
+			_, err = model.GetTokenByIds(other.Id, other.UserId)
+			assert.NoError(t, err)
+		})
+	}
+}
+
 func TestTokenAllowUserQuotaQueryOnCreateAndUpdate(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -736,7 +769,7 @@ func TestAPITokenAuditDatabaseMatrix(t *testing.T) {
 				db, _ := newAuditTestDatabase(t, database.name, dsn)
 				model.DB = db
 				common.SetDatabaseTypes(database.typ, database.typ)
-				require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.Token{}))
+				require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.Token{}, &model.UserOAuthBinding{}, &model.CustomOAuthProvider{}))
 				// Initialize production column quoting as well as the existing audit table.
 				require.NoError(t, model.InitLogDB())
 				if separateLog {
@@ -1014,4 +1047,163 @@ func verifyAPITokenAudit(t *testing.T) {
 		require.NoError(t, model.DB.Model(&model.Token{}).Where("name = ?", "audit-down").Count(&count).Error)
 		assert.EqualValues(t, 1, count)
 	})
+}
+
+func TestCompanyKeyIssuanceDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("test database is not configured")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			require.NoError(t, db.AutoMigrate(&model.UserOAuthBinding{}, &model.CustomOAuthProvider{}, &model.Token{}, &model.Log{}, &model.SystemTask{}))
+			previous := common.RegisterEnabled
+			common.RegisterEnabled = true
+			limit := operation_setting.GetTokenSetting()
+			previousLimit := limit.MaxUserTokens
+			limit.MaxUserTokens = 2
+			t.Cleanup(func() { common.RegisterEnabled = previous; limit.MaxUserTokens = previousLimit })
+			provider := model.CustomOAuthProvider{Name: "Company", Slug: common.CompanyProviderSlug, ClientId: common.CompanyClientID, AuthStyle: common.AuthStyleCompanyPublicPKCE, Enabled: true}
+			require.NoError(t, model.CreateCustomOAuthProvider(&provider))
+			original := seedToken(t, db, 90, "existing", "test-key-no-owner-binding")
+			for range 2 {
+				require.NoError(t, db.AutoMigrate(&model.CompanyKeyIssue{}))
+			}
+			require.True(t, db.Migrator().HasIndex(&model.CompanyKeyIssue{}, "ux_company_issue"))
+			preserved, err := model.GetTokenByIds(original.Id, 90)
+			require.NoError(t, err)
+			assert.Equal(t, original.Key, preserved.Key)
+			for i, m := range []string{"A", "B", "C"} {
+				group := "default"
+				if m == "C" {
+					group = "premium"
+				}
+				require.NoError(t, db.Create(&model.Ability{Group: group, Model: m, ChannelId: i + 1, Enabled: true}).Error)
+			}
+			for i, modelName := range []string{"A", "B", "C"} {
+				g := "default"
+				if modelName == "C" {
+					g = "premium"
+				}
+				channel := model.Channel{Id: i + 1, Name: modelName, Type: 1, Models: modelName, Group: g, Status: common.ChannelStatusEnabled}
+				require.NoError(t, db.Create(&channel).Error)
+			}
+			require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"A":3,"C":9}`))
+			prices, err := model.CompanyGroupPrices(t.Context(), "default")
+			require.NoError(t, err)
+			assert.Equal(t, 3.0, prices["A"].ModelPrice)
+			assert.NotContains(t, prices, "C")
+			recipient := model.CompanyIssueRecipient{ProviderID: provider.Id, Subject: "123", Name: "同名员工"}
+			group, options, err := recipient.Preview(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, "default", group)
+			assert.Equal(t, []string{"A", "B"}, options)
+			op := uuid.NewString()
+			_, err = recipient.Issue(t.Context(), 9, op, "r1", "test", []string{"C"})
+			require.ErrorIs(t, err, model.ErrCompanyIssueModels)
+			var n int64
+			require.NoError(t, db.Model(&model.UserOAuthBinding{}).Count(&n).Error)
+			require.Zero(t, n)
+			subject := common.CompanySubject{Issuer: common.CompanyIssuer, Sub: recipient.Subject, Name: recipient.Name, ResourceCodes: []common.CompanyResourceCode{}}
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			var owner *model.User
+			var receipts [2]*model.CompanyKeyIssue
+			var errs [3]error
+			for i := range 2 {
+				wg.Go(func() {
+					<-start
+					receipts[i], errs[i] = recipient.Issue(t.Context(), 9, op, "retry", " test ", []string{"A"})
+				})
+			}
+			wg.Go(func() { <-start; owner, errs[2] = model.FindOrCreateCompanyUser(provider.Id, subject) })
+			close(start)
+			wg.Wait()
+			for _, err := range errs {
+				require.NoError(t, err)
+			}
+			require.Equal(t, receipts[0].ID, receipts[1].ID)
+			assert.Equal(t, owner.Id, receipts[0].OwnerID)
+			token, err := model.GetTokenByIds(receipts[0].TokenID, owner.Id)
+			require.NoError(t, err)
+			assert.True(t, token.UnlimitedQuota)
+			assert.EqualValues(t, -1, token.ExpiredTime)
+			assert.Empty(t, token.Group)
+			assert.False(t, token.CrossGroupRetry)
+			assert.True(t, token.ModelLimitsEnabled)
+			assert.Equal(t, "A", token.ModelLimits)
+			assert.NotEmpty(t, token.Key)
+			encoded, err := common.Marshal(receipts[0])
+			require.NoError(t, err)
+			assert.NotContains(t, string(encoded), token.Key)
+			_, err = recipient.Issue(t.Context(), 9, op, "conflict", "test", []string{"B"})
+			require.ErrorIs(t, err, model.ErrCompanyIssueConflict)
+			start = make(chan struct{})
+			for i := range 2 {
+				wg.Go(func() {
+					<-start
+					_, errs[i] = recipient.Issue(t.Context(), 11+i, uuid.NewString(), "last-slot", "test", []string{"B"})
+				})
+			}
+			close(start)
+			wg.Wait()
+			if errs[0] == nil {
+				require.ErrorIs(t, errs[1], model.ErrCompanyIssueLimit)
+			} else {
+				require.ErrorIs(t, errs[0], model.ErrCompanyIssueLimit)
+				require.NoError(t, errs[1])
+			}
+			count, err := model.CountUserTokens(owner.Id)
+			require.NoError(t, err)
+			assert.EqualValues(t, 2, count)
+			// Only receipts belonging to this provider expose editable Keys.
+			rows, total, err := model.ListCompanyKeyPolicies(t.Context(), provider.Id, 0, 20)
+			require.NoError(t, err)
+			assert.EqualValues(t, 2, total)
+			require.Len(t, rows, 2)
+			_, _, err = model.GetCompanyKeyPolicy(t.Context(), provider.Id, original.Id)
+			require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+			_, _, err = model.GetCompanyKeyPolicy(t.Context(), provider.Id+1, token.Id)
+			require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+			patch := model.CompanyKeyPolicyPatch{Revision: 0, Models: []string{"B"}, ChangeQuota: true, Remaining: common.GetPointer(50)}
+			require.NoError(t, model.UpdateCompanyKeyPolicy(t.Context(), provider.Id, token.Id, patch))
+			require.ErrorIs(t, model.UpdateCompanyKeyPolicy(t.Context(), provider.Id, token.Id, patch), model.ErrCompanyKeyPolicyConflict)
+			policy, available, err := model.GetCompanyKeyPolicy(t.Context(), provider.Id, token.Id)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"A", "B"}, available)
+			assert.Equal(t, "B", policy.ModelLimits)
+			assert.False(t, policy.UnlimitedQuota)
+			assert.Equal(t, 50, policy.RemainQuota)
+			ok, err := model.TryReserveTokenQuota(token.Id, token.Key, 51, false)
+			require.NoError(t, err)
+			assert.False(t, ok)
+			ok, err = model.TryReserveTokenQuota(token.Id, token.Key, 20, false)
+			require.NoError(t, err)
+			require.True(t, ok)
+			err = model.UpdateCompanyKeyPolicy(t.Context(), provider.Id, token.Id, model.CompanyKeyPolicyPatch{Revision: 1, Models: []string{"C"}})
+			require.ErrorIs(t, err, model.ErrCompanyIssueModels)
+			require.NoError(t, model.UpdateCompanyKeyPolicy(t.Context(), provider.Id, token.Id, model.CompanyKeyPolicyPatch{Revision: 1, Models: []string{"A"}}))
+			current, err := model.GetTokenByIds(token.Id, owner.Id)
+			require.NoError(t, err)
+			assert.Equal(t, 30, current.RemainQuota)
+			assert.Equal(t, 20, current.UsedQuota)
+			assert.Equal(t, token.Key, current.Key)
+			limitedRecipient := model.CompanyIssueRecipient{ProviderID: provider.Id, Subject: "777", Name: "limited user"}
+			limitedOp := uuid.NewString()
+			limited, err := limitedRecipient.IssueWithQuota(t.Context(), 13, limitedOp, "quota", "limited", []string{"B"}, common.GetPointer(0))
+			require.NoError(t, err)
+			limitedToken, err := model.GetTokenByIds(limited.TokenID, limited.OwnerID)
+			require.NoError(t, err)
+			assert.False(t, limitedToken.UnlimitedQuota)
+			assert.Zero(t, limitedToken.RemainQuota)
+			_, err = limitedRecipient.Issue(t.Context(), 13, limitedOp, "retry", "limited", []string{"B"})
+			require.ErrorIs(t, err, model.ErrCompanyIssueConflict)
+			var after model.User
+			require.NoError(t, db.First(&after, owner.Id).Error)
+			assert.Equal(t, owner.Quota, after.Quota)
+			require.NoError(t, db.Model(&after).Update("status", common.UserStatusDisabled).Error)
+			_, err = recipient.Issue(t.Context(), 9, op, "replay", "test", []string{"A"})
+			require.ErrorIs(t, err, common.CompanyAccessDenied)
+		})
+	}
 }

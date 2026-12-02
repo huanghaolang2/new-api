@@ -36,7 +36,10 @@ import {
   type OAuthPopupExchange,
 } from '@/features/auth/lib/oauth-popup'
 import { SecureVerificationDialog } from '@/features/auth/secure-verification'
-import type { CustomOAuthProviderInfo } from '@/features/auth/types'
+import {
+  OAuthLoginMode,
+  type CustomOAuthProviderInfo,
+} from '@/features/auth/types'
 import { getSelfOAuthBindings, unbindCustomOAuth } from '@/features/profile/api'
 import type {
   UserProfile,
@@ -408,28 +411,29 @@ export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
                   </p>
                 </div>
               </div>
-              {isBound ? (
-                <Button
-                  variant='ghost'
-                  size='sm'
-                  className='text-destructive h-7 shrink-0 px-2.5 text-xs'
-                  onClick={() => setUnbindTarget(binding)}
-                  disabled={bindingsLocked}
-                >
-                  <Unlink className='mr-1 h-3 w-3' />
-                  {t('Unbind')}
-                </Button>
-              ) : (
-                <Button
-                  variant='outline'
-                  size='sm'
-                  className='h-7 shrink-0 px-2.5 text-xs'
-                  onClick={() => void handleBindCustomOAuth(provider)}
-                  disabled={bindingsLocked}
-                >
-                  {t('Bind')}
-                </Button>
-              )}
+              {provider.login_mode !== OAuthLoginMode.Company &&
+                (isBound ? (
+                  <Button
+                    variant='ghost'
+                    size='sm'
+                    className='text-destructive h-7 shrink-0 px-2.5 text-xs'
+                    onClick={() => setUnbindTarget(binding)}
+                    disabled={bindingsLocked}
+                  >
+                    <Unlink className='mr-1 h-3 w-3' />
+                    {t('Unbind')}
+                  </Button>
+                ) : (
+                  <Button
+                    variant='outline'
+                    size='sm'
+                    className='h-7 shrink-0 px-2.5 text-xs'
+                    onClick={() => void handleBindCustomOAuth(provider)}
+                    disabled={bindingsLocked}
+                  >
+                    {t('Bind')}
+                  </Button>
+                ))}
             </li>
           )
         })}

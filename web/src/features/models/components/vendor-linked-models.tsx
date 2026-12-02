@@ -30,6 +30,7 @@ import {
 import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { useIsCompanyUser } from '@/lib/admin-permissions'
 import { createServerError } from '@/lib/server-error-message'
 
 import { searchModels } from '../api'
@@ -53,6 +54,7 @@ export function VendorLinkedModels({
   const [keyword, setKeyword] = useState('')
   const [model, setModel] = useState<Model | null>(null)
   const [operation, setOperation] = useState<VendorOperation | null>(null)
+  const company = useIsCompanyUser()
   const params = {
     vendor: String(vendor.id),
     keyword,
@@ -134,7 +136,7 @@ export function VendorLinkedModels({
       setKeyword(typeof value === 'function' ? value(keyword) : value)
       setPagination((current) => ({ ...current, pageIndex: 0 }))
     },
-    enableRowSelection: true,
+    enableRowSelection: !company,
     columnFilters: [],
     manualPagination: true,
     manualFiltering: true,
@@ -184,34 +186,36 @@ export function VendorLinkedModels({
           'Linked records are counted once. Matching rules show their covered models separately.'
         )}
       </p>
-      <DataTableBulkActions
-        table={table}
-        entityName={t('model')}
-        placement='inline'
-      >
-        <Button
-          size='sm'
-          variant='outline'
-          onClick={() =>
-            setOperation({ action: 'assign', model_ids: selectedIds })
-          }
+      {!company && (
+        <DataTableBulkActions
+          table={table}
+          entityName={t('model')}
+          placement='inline'
         >
-          {t('Change vendor')}
-        </Button>
-        <Button
-          size='sm'
-          variant='outline'
-          onClick={() =>
-            setOperation({
-              action: 'assign',
-              model_ids: selectedIds,
-              target_vendor_id: 0,
-            })
-          }
-        >
-          {t('Clear vendor')}
-        </Button>
-      </DataTableBulkActions>
+          <Button
+            size='sm'
+            variant='outline'
+            onClick={() =>
+              setOperation({ action: 'assign', model_ids: selectedIds })
+            }
+          >
+            {t('Change vendor')}
+          </Button>
+          <Button
+            size='sm'
+            variant='outline'
+            onClick={() =>
+              setOperation({
+                action: 'assign',
+                model_ids: selectedIds,
+                target_vendor_id: 0,
+              })
+            }
+          >
+            {t('Clear vendor')}
+          </Button>
+        </DataTableBulkActions>
+      )}
       {query.isError ? (
         <ErrorState
           description={vendorErrorMessage(query.error)}
@@ -220,7 +224,7 @@ export function VendorLinkedModels({
       ) : (
         <DataTablePage
           showMobileBulkActions
-          mobileProps={{ enableRowSelection: true }}
+          mobileProps={{ enableRowSelection: !company }}
           table={table}
           columns={columns}
           isLoading={query.isLoading}

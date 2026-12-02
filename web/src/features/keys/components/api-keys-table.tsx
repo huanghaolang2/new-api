@@ -41,6 +41,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
+import { useIsCompanyUser } from '@/lib/admin-permissions'
 import { createServerError } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
@@ -108,6 +109,7 @@ function ApiKeysMobileList({
   now: number
 }) {
   const { t } = useTranslation()
+  const company = useIsCompanyUser()
   const rows = table.getRowModel().rows
 
   if (isLoading) return <ApiKeysMobileSkeleton />
@@ -121,11 +123,13 @@ function ApiKeysMobileList({
               <Database className='size-6' />
             </EmptyMedia>
             <EmptyTitle>{t('No API Keys Found')}</EmptyTitle>
-            <EmptyDescription>
-              {t(
-                'No API keys available. Create your first API key to get started.'
-              )}
-            </EmptyDescription>
+            {!company && (
+              <EmptyDescription>
+                {t(
+                  'No API keys available. Create your first API key to get started.'
+                )}
+              </EmptyDescription>
+            )}
           </EmptyHeader>
         </Empty>
       </div>
@@ -216,6 +220,7 @@ function ApiKeysMobileList({
 }
 
 export function ApiKeysTable() {
+  const company = useIsCompanyUser()
   const { t } = useTranslation()
   const { refreshTrigger } = useApiKeys()
   const [now, setNow] = useState(() => Date.now())
@@ -345,9 +350,13 @@ export function ApiKeysTable() {
       isLoading={isLoading}
       isFetching={isFetching}
       emptyTitle={t('No API Keys Found')}
-      emptyDescription={t(
-        'No API keys available. Create your first API key to get started.'
-      )}
+      emptyDescription={
+        company
+          ? undefined
+          : t(
+              'No API keys available. Create your first API key to get started.'
+            )
+      }
       skeletonKeyPrefix='api-keys-skeleton'
       applyHeaderSize
       toolbarProps={{

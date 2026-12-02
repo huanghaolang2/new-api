@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"errors"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -145,6 +147,10 @@ func AdminCreateSubscriptionPlan(c *gin.Context) {
 	var req AdminUpsertSubscriptionPlanRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if c.GetInt("role") != common.RoleRootUser && (strings.TrimSpace(req.Plan.UpgradeGroup) != "" || strings.TrimSpace(req.Plan.DowngradeGroup) != "") {
+		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
 		return
 	}
 	req.Plan.Id = 0
@@ -301,6 +307,17 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 			"quota_reset_custom_seconds": req.Plan.QuotaResetCustomSeconds,
 			"updated_at":                 common.GetTimestamp(),
 		}
+		if c.GetInt("role") != common.RoleRootUser {
+			var previous model.SubscriptionPlan
+			if err := tx.Select("id", "upgrade_group", "downgrade_group").First(&previous, id).Error; err != nil {
+				return err
+			}
+			if req.Plan.UpgradeGroup != "" && req.Plan.UpgradeGroup != previous.UpgradeGroup || req.Plan.DowngradeGroup != "" && req.Plan.DowngradeGroup != previous.DowngradeGroup {
+				return model.ErrGroupChangeForbidden
+			}
+			delete(updateMap, "upgrade_group")
+			delete(updateMap, "downgrade_group")
+		}
 		if req.Plan.AllowBalancePay != nil {
 			updateMap["allow_balance_pay"] = *req.Plan.AllowBalancePay
 		}
@@ -313,6 +330,10 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, model.ErrGroupChangeForbidden) {
+			common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
+			return
+		}
 		common.ApiError(c, err)
 		return
 	}
@@ -362,12 +383,20 @@ func AdminBindSubscription(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	msg, err := model.AdminBindSubscription(req.UserId, req.PlanId, "")
+	msg, err := model.AdminBindSubscription(req.UserId, req.PlanId, "", c.GetInt("role"))
 	if err != nil {
-		common.ApiError(c, err)
+		subscriptionManagementError(c, err)
 		return
 	}
 	subscriptionChangeSuccess(c, msg)
+}
+
+func subscriptionManagementError(c *gin.Context, err error) {
+	if errors.Is(err, model.ErrGroupChangeForbidden) {
+		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
+		return
+	}
+	common.ApiError(c, err)
 }
 
 // subscriptionChangeSuccess replies to an admin subscription change. notice
@@ -443,9 +472,9 @@ func AdminCreateUserSubscription(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	msg, err := model.AdminBindSubscription(userId, req.PlanId, "")
+	msg, err := model.AdminBindSubscription(userId, req.PlanId, "", c.GetInt("role"))
 	if err != nil {
-		common.ApiError(c, err)
+		subscriptionManagementError(c, err)
 		return
 	}
 	subscriptionChangeSuccess(c, msg)
@@ -521,9 +550,9 @@ func AdminInvalidateUserSubscription(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid subscription ID")
 		return
 	}
-	msg, err := model.AdminInvalidateUserSubscription(subId)
+	msg, err := model.AdminInvalidateUserSubscription(subId, c.GetInt("role"))
 	if err != nil {
-		common.ApiError(c, err)
+		subscriptionManagementError(c, err)
 		return
 	}
 	subscriptionChangeSuccess(c, msg)
@@ -536,9 +565,9 @@ func AdminDeleteUserSubscription(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid subscription ID")
 		return
 	}
-	msg, err := model.AdminDeleteUserSubscription(subId)
+	msg, err := model.AdminDeleteUserSubscription(subId, c.GetInt("role"))
 	if err != nil {
-		common.ApiError(c, err)
+		subscriptionManagementError(c, err)
 		return
 	}
 	subscriptionChangeSuccess(c, msg)

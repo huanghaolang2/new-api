@@ -121,10 +121,10 @@ type CreateCustomOAuthProviderRequest struct {
 	Icon                  string `json:"icon"`
 	Enabled               bool   `json:"enabled"`
 	ClientId              string `json:"client_id" binding:"required"`
-	ClientSecret          string `json:"client_secret" binding:"required"`
-	AuthorizationEndpoint string `json:"authorization_endpoint" binding:"required"`
-	TokenEndpoint         string `json:"token_endpoint" binding:"required"`
-	UserInfoEndpoint      string `json:"user_info_endpoint" binding:"required"`
+	ClientSecret          string `json:"client_secret"`
+	AuthorizationEndpoint string `json:"authorization_endpoint"`
+	TokenEndpoint         string `json:"token_endpoint"`
+	UserInfoEndpoint      string `json:"user_info_endpoint"`
 	Scopes                string `json:"scopes"`
 	UserIdField           string `json:"user_id_field"`
 	UsernameField         string `json:"username_field"`
@@ -221,6 +221,10 @@ func CreateCustomOAuthProvider(c *gin.Context) {
 		return
 	}
 
+	if req.AuthStyle != common.AuthStyleCompanyPublicPKCE && req.ClientSecret == "" {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
 	// Check if slug is already taken
 	if model.IsSlugTaken(req.Slug, 0) {
 		common.ApiErrorT(c, "This slug is already in use")

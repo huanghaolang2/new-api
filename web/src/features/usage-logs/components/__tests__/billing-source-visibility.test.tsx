@@ -29,6 +29,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { CompanyAccess } from '@/lib/company-access'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 import { useSystemConfigStore } from '@/stores/system-config-store'
@@ -56,10 +57,18 @@ async function renderLogs(props: {
   role: number
   enabledPlans: boolean[]
   activeSubscription: boolean
+  companyAccess?: CompanyAccess[]
 }) {
   useAuthStore
     .getState()
-    .auth.setUser({ id: 1, username: 'tester', role: props.role })
+    .auth.setUser({
+      id: 1,
+      username: 'tester',
+      role: props.role,
+      permissions: props.companyAccess
+        ? { company_access: props.companyAccess }
+        : undefined,
+    })
   const records = ['wallet', 'subscription'].map((source, index) =>
     usageLogSchema.parse({
       id: index + 1,
@@ -194,3 +203,23 @@ test('uses personal subscriptions when an admin switches to only-self view', asy
   await user.click(screen.getByRole('button', { name: 'Switch scope' }))
   expect(await screen.findByRole('img', { name: 'Wallet' })).toBeVisible()
 })
+
+test.each(
+  [
+    [CompanyAccess.PersonalRead],
+    [CompanyAccess.PersonalRead, CompanyAccess.KeyIssue],
+  ].map((companyAccess) => ({ companyAccess }))
+)(
+  'company users can read personal logs without querying subscriptions ($companyAccess)',
+  async ({ companyAccess }) => {
+    await renderLogs({
+      role: ROLE.USER,
+      companyAccess,
+      enabledPlans: [],
+      activeSubscription: true,
+    })
+    expect(screen.getByRole('img', { name: 'Subscription' })).toBeVisible()
+    expect(api.get).not.toHaveBeenCalledWith('/api/subscription/self')
+    expect(api.get).not.toHaveBeenCalledWith('/api/subscription/admin/plans')
+  }
+)

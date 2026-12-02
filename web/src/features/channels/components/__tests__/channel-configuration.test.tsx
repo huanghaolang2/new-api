@@ -38,6 +38,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import type { RequestPluginInstance } from '@/features/task-plugins/types'
 import { api } from '@/lib/api'
+import { CompanyAccess } from '@/lib/company-access'
 import { createAppQueryClient } from '@/lib/query-client'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
@@ -2185,64 +2186,21 @@ test('advanced custom edits preview draft connection settings with the saved key
   )
 })
 
-test('an operator without sensitive write permission can discover saved models and update routing', async () => {
-  useAuthStore.setState({
-    auth: {
-      ...originalAuth,
-      user: {
-        id: 10,
-        username: 'operator',
-        role: ROLE.ADMIN,
-        permissions: {
-          admin_permissions: {
-            channel: { read: true, write: true, operate: true },
-          },
+test('a local admin with a historical channel grant cannot enter the channel configuration page', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({
+      id: 10,
+      username: 'operator',
+      role: ROLE.ADMIN,
+      permissions: {
+        admin_permissions: {
+          channel: { read: true, write: true, operate: true },
         },
       },
-    },
-  })
-  const put = vi
-    .spyOn(api, 'put')
-    .mockResolvedValue({ data: { success: true } })
-  const user = userEvent.setup()
-  render(<ConfigurationHarness currentRow={editingChannel} />)
-  await screen.findByDisplayValue('Existing channel')
-  expect(screen.getByRole('button', { name: 'Change provider' })).toBeDisabled()
-  expect(screen.getByLabelText('API Key *')).toBeDisabled()
-  const quick = within(screen.getByRole('group', { name: 'Quick options' }))
-  for (const name of [
-    'Pass Through Body',
-    'Detect model updates',
-    'Responses WebSocket',
-  ]) {
-    const toggle = quick.getByRole('switch', { name })
-    expect(toggle).toHaveAttribute('aria-disabled', 'true')
-    await user.click(toggle)
-    expect(toggle).not.toBeChecked()
-  }
-  expect(
-    quick.getByRole('switch', { name: 'Auto-disable channel' })
-  ).not.toHaveAttribute('aria-disabled', 'true')
-  await user.click(screen.getByRole('button', { name: 'Fetch from Upstream' }))
-  expect(
-    await screen.findByRole('checkbox', { name: 'upstream-model' })
-  ).toBeVisible()
-  await user.click(screen.getByRole('tab', { name: /Request & Response/ }))
-  const thinking = screen.getByRole('switch', { name: 'Thinking to Content' })
-  expect(thinking).toHaveAttribute('aria-disabled', 'true')
-  await user.click(thinking)
-  expect(thinking).not.toBeChecked()
-  await user.click(screen.getByRole('tab', { name: /Other Settings/ }))
-  expect(screen.getByLabelText('Proxy Address')).toBeDisabled()
-  await user.click(screen.getByRole('tab', { name: /Routing & Mapping/ }))
-  fireEvent.change(screen.getByLabelText('Priority'), {
-    target: { value: '8' },
-  })
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
-  await waitFor(() => expect(put).toHaveBeenCalled())
-  expect(put.mock.calls[0]?.[1]).toMatchObject({ id: 42, priority: 8 })
-  expect(put.mock.calls[0]?.[1]).not.toHaveProperty('setting')
-  expect(put.mock.calls[0]?.[1]).not.toHaveProperty('key')
+    })
+  const { Route } = await import('@/routes/_authenticated/channels/index')
+  expect(() => Route.options.beforeLoad?.({} as never)).toThrow()
 })
 
 test.each([
@@ -3737,3 +3695,16 @@ test.each([true, false])(
     }
   }
 )
+
+test('the channel management route rejects a company key issuer', async () => {
+  useAuthStore.getState().auth.setUser({
+    id: 2,
+    username: 'operator',
+    role: ROLE.USER,
+    permissions: {
+      company_access: [CompanyAccess.PersonalRead, CompanyAccess.KeyIssue],
+    },
+  })
+  const { Route } = await import('@/routes/_authenticated/channels/index')
+  expect(() => Route.options.beforeLoad?.({} as never)).toThrow()
+})

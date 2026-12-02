@@ -132,14 +132,22 @@ func VerifyLoginCode(token, code, ip, userAgent string) (*AuthBundle, *LegacyGit
 	if err != nil {
 		return nil, nil, err
 	}
-	twoFA, err := model.GetTwoFAByUserId(verification.State.UserID)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := VerifyTwoFactorCode(twoFA, code); err != nil {
+	if err := VerifyLoginFactor(verification, code); err != nil {
 		return nil, nil, err
 	}
 	return CompleteLoginVerification(token, verification, VerificationMethodTwoFA, ip, userAgent)
+}
+
+func (v *LoginVerification) IsCompanyLogin() bool {
+	return v != nil && v.payload.LoginMethod == "oauth:"+common.CompanyProviderSlug
+}
+
+func VerifyLoginFactor(v *LoginVerification, code string) error {
+	twoFA, err := model.GetTwoFAByUserId(v.State.UserID)
+	if err != nil {
+		return err
+	}
+	return VerifyTwoFactorCode(twoFA, code)
 }
 
 // CompleteLoginVerification must only run after a concrete factor ceremony.

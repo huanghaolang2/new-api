@@ -765,9 +765,11 @@ func (user *User) FinalizeOAuthUserCreation(inviterId int) {
 		if defaultSidebarConfig != "" {
 			currentSetting := createdUser.GetSetting()
 			currentSetting.SidebarModules = defaultSidebarConfig
-			createdUser.SetSetting(currentSetting)
-			createdUser.Update(false)
-			common.SysLog(common.LogText("initialized the sidebar config for new user %s (role: %d)", createdUser.Username, createdUser.Role))
+			if err := UpdateUserSetting(createdUser.Id, currentSetting); err != nil {
+				common.SysError(err.Error())
+			} else {
+				common.SysLog(common.LogText("initialized the sidebar config for new user %s (role: %d)", createdUser.Username, createdUser.Role))
+			}
 		}
 	}
 
@@ -868,6 +870,16 @@ func (user *User) Edit(updatePassword bool) error {
 }
 
 func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
+	return user.editWithGroupAccess(tx, updatePassword, true)
+}
+
+func (user *User) EditPreservingGroup(tx *gorm.DB, updatePassword bool) error {
+	return user.editWithGroupAccess(tx, updatePassword, false)
+}
+
+var ErrGroupChangeForbidden = errors.New("group change requires root")
+
+func (user *User) editWithGroupAccess(tx *gorm.DB, updatePassword, canChangeGroup bool) error {
 	var err error
 	if updatePassword {
 		user.Password, err = common.HashAccountPassword(user.Password)
@@ -888,8 +900,15 @@ func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
 	}
 
 	current := User{}
-	if err = tx.First(&current, user.Id).Error; err != nil {
+	if err = lockForUpdate(tx).First(&current, user.Id).Error; err != nil {
 		return err
+	}
+	if !canChangeGroup {
+		if newUser.Group != "" && newUser.Group != current.Group {
+			return ErrGroupChangeForbidden
+		}
+		delete(updates, "group")
+		newUser.Group = current.Group
 	}
 	authChanged := (updatePassword && current.Password != newUser.Password) || current.Group != newUser.Group
 	if authChanged {
@@ -1002,6 +1021,13 @@ func (user *User) HardDelete() (int64, error) {
 	var revokedAccessTokens int64
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var err error
+		binding, lookupErr := CompanyBindingForUser(tx, user.Id)
+		if lookupErr != nil {
+			return lookupErr
+		}
+		if binding != nil {
+			return common.CompanyAccessDenied
+		}
 		deletedAuthVersion, err = IncrementUserAuthVersionWithTx(tx, user.Id)
 		if err != nil {
 			return err

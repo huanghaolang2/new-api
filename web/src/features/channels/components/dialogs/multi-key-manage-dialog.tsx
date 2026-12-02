@@ -42,6 +42,7 @@ import {
   ADMIN_PERMISSION_RESOURCES,
   hasPermission,
 } from '@/lib/admin-permissions'
+import { isCompanyUser } from '@/lib/company-access'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
   getServerMessage,
@@ -96,6 +97,7 @@ export function MultiKeyManageDialog({
       : undefined
   const queryClient = useQueryClient()
   const currentUser = useAuthStore((s) => s.auth.user)
+  const company = isCompanyUser(currentUser)
   const canEditSensitive = hasPermission(
     currentUser,
     ADMIN_PERMISSION_RESOURCES.CHANNEL,
@@ -368,7 +370,7 @@ export function MultiKeyManageDialog({
                 <RefreshCw className='h-4 w-4' />
               </Button>
 
-              {manualDisabledCount + autoDisabledCount > 0 && (
+              {!company && manualDisabledCount + autoDisabledCount > 0 && (
                 <Button
                   variant='default'
                   size='sm'
@@ -379,7 +381,7 @@ export function MultiKeyManageDialog({
                 </Button>
               )}
 
-              {enabledCount > 0 && (
+              {!company && enabledCount > 0 && (
                 <Button
                   variant='destructive'
                   size='sm'
@@ -390,7 +392,7 @@ export function MultiKeyManageDialog({
                 </Button>
               )}
 
-              {autoDisabledCount > 0 && (
+              {!company && autoDisabledCount > 0 && (
                 <Button
                   variant='destructive'
                   size='sm'
@@ -499,14 +501,15 @@ export function MultiKeyManageDialog({
                     id: 'actions',
                     header: t('Actions'),
                     className: 'text-right',
-                    cell: (key) => (
-                      <MultiKeyTableRowActions
-                        keyIndex={key.index}
-                        status={key.status}
-                        canDelete={canEditSensitive}
-                        onAction={openConfirm}
-                      />
-                    ),
+                    cell: (key) =>
+                      !company && (
+                        <MultiKeyTableRowActions
+                          keyIndex={key.index}
+                          status={key.status}
+                          canDelete={canEditSensitive}
+                          onAction={openConfirm}
+                        />
+                      ),
                   },
                 ]}
               />

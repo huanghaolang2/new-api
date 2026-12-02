@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -290,14 +291,20 @@ func GetTokenByKey(key string, fromDB bool) (token *Token, err error) {
 		}
 		// Don't return error - fall through to DB
 	}
+	permit, permitErr := acquireTokenCacheFill(key)
+	if permitErr != nil {
+		common.SysLog(common.LogText("failed to init token cache: %s", permitErr.Error()))
+	}
 	token = &Token{}
 	if err = DB.Where(commonKeyCol+" = ?", key).First(token).Error; err != nil {
+		releaseTokenCacheFill(key, permit)
 		return nil, err
 	}
-	if common.RedisEnabled {
+	if permit != "" {
 		// 用数据库快照初始化或修复元数据，Lua 保留正在使用的额度计数。
 		// 初始化失败不影响本次读取。
-		if _, cacheErr := cacheInitToken(*token); cacheErr != nil {
+		if _, cacheErr := cacheInitTokenWithPermit(*token, permit); cacheErr != nil {
+			releaseTokenCacheFill(key, permit)
 			common.SysLog(common.LogText("failed to init token cache: %s", cacheErr.Error()))
 		}
 	}
@@ -330,10 +337,24 @@ func (token *Token) SelectUpdate() (err error) {
 }
 
 func (token *Token) Delete() (err error) {
-	if cacheErr := invalidateTokenCacheForMutation(token.Key); cacheErr != nil {
-		common.SysLog(common.LogText("failed to invalidate token cache before delete: %s", cacheErr.Error()))
+	if token.Id <= 0 || token.UserId <= 0 || token.Key == "" {
+		return errors.New("token revocation requires the token ID, owner and key")
 	}
-	return DB.Delete(token).Error
+	if !token.DeletedAt.Valid {
+		if err := invalidateTokenCacheForMutation(token.Key); err != nil {
+			return err
+		}
+		result := DB.Where("id = ? AND user_id = ? AND "+commonKeyCol+" = ?", token.Id, token.UserId, token.Key).Delete(&Token{})
+		if err := result.Error; err != nil {
+			return err
+		}
+	}
+	if common.RedisEnabled {
+		// A slow database commit can outlast the pre-write fence. Discard both
+		// the old hash and any pending reader's lease before confirming success.
+		return common.RDB.Del(context.Background(), getTokenCacheKey(token.Key), getTokenCacheFillKey(token.Key)).Err()
+	}
+	return nil
 }
 
 func (token *Token) IsModelLimitsEnabled() bool {
@@ -366,13 +387,19 @@ func DisableModelLimits(tokenId int) error {
 	return token.Update()
 }
 
-func DeleteTokenById(id int, userId int) (err error) {
-	// Why we need userId here? In case user want to delete other's token.
-	if id == 0 || userId == 0 {
-		return common.NewMessage("Token ID or user ID is empty")
+// GetTokenForRevocation includes a soft-deleted token so its owner can
+// finish cache cleanup after a committed delete. Read endpoints remain scoped.
+func GetTokenForRevocation(id, userId int) (*Token, error) {
+	if id <= 0 || userId <= 0 {
+		return nil, common.NewMessage("Token ID or user ID is empty")
 	}
-	token := Token{Id: id, UserId: userId}
-	err = DB.Where(token).First(&token).Error
+	var token Token
+	err := DB.Unscoped().Where("id = ? AND user_id = ?", id, userId).First(&token).Error
+	return &token, err
+}
+
+func DeleteTokenById(id int, userId int) (err error) {
+	token, err := GetTokenForRevocation(id, userId)
 	if err != nil {
 		return err
 	}

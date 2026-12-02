@@ -16,8 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { AuthUser } from '@/stores/auth-store'
+import { useAuthStore, type AuthUser } from '@/stores/auth-store'
 
+import {
+  CompanyAccess,
+  hasCompanyAccess,
+  isCompanyUser,
+} from './company-access'
 import { ROLE } from './roles'
 
 export type AdminPermissionMatrix = Record<string, Record<string, boolean>>
@@ -75,13 +80,41 @@ export const EMPTY_PERMISSION_CATALOG: PermissionCatalog = {
   roles: [],
 }
 
+export function useIsCompanyUser(): boolean {
+  return useAuthStore((state) => isCompanyUser(state.auth.user))
+}
+
+export function canOpenCompanyPage(
+  user: AuthUser | null,
+  pathname: string
+): boolean {
+  if (!isCompanyUser(user)) return true
+  const path = pathname.replace(/\/+$/, '')
+  if (path === '/security' || path === '/errors/forbidden') return true
+  if (path === '/dashboard' || path === '/dashboard/overview') {
+    return hasCompanyAccess(user, CompanyAccess.PersonalRead)
+  }
+  if (
+    path === '/keys' ||
+    path === '/usage-logs' ||
+    path === '/usage-logs/common' ||
+    path === '/dashboard/models' ||
+    path === '/dashboard/flow'
+  ) {
+    return hasCompanyAccess(user, CompanyAccess.PersonalRead)
+  }
+  return false
+}
+
 export function hasPermission(
   user: AuthUser | null | undefined,
   resource: string,
   action: string
 ): boolean {
   if (!user) return false
+  if (isCompanyUser(user)) return false
   if (user.role === ROLE.SUPER_ADMIN) return true
+  if (resource === 'channel' || resource === 'task_plugin') return false
   return user.permissions?.admin_permissions?.[resource]?.[action] === true
 }
 

@@ -25,7 +25,12 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { createServerError } from '@/lib/server-error-message'
 
-import { createOAuthAuthorization, createOAuthFlow, logout } from '../api'
+import {
+  createOAuthAuthorization,
+  createOAuthFlow,
+  logout,
+  startCompanyLogin,
+} from '../api'
 import {
   buildGitHubOAuthUrl,
   buildDiscordOAuthUrl,
@@ -33,7 +38,11 @@ import {
   buildLinuxDOOAuthUrl,
 } from '../lib/oauth'
 import { rememberOAuthLoginRedirect } from '../lib/oauth-callback-mode'
-import type { SystemStatus, CustomOAuthProviderInfo } from '../types'
+import {
+  OAuthLoginMode,
+  type SystemStatus,
+  type CustomOAuthProviderInfo,
+} from '../types'
 
 /**
  * Hook for managing OAuth login
@@ -196,11 +205,18 @@ export function useOAuthLogin(
   }
 
   const handleCustomOAuthLogin = async (provider: CustomOAuthProviderInfo) => {
-    if (!provider.authorization_endpoint || !provider.client_id) return
+    const company = provider.login_mode === OAuthLoginMode.Company
+    if (!company && (!provider.authorization_endpoint || !provider.client_id)) {
+      return
+    }
 
     setIsLoading(true)
     try {
       await resetSession()
+      if (company) {
+        await startCompanyLogin()
+        return
+      }
       const state = await createOAuthFlow(provider.slug, 'login')
       rememberOAuthLoginRedirect(state, redirectTo)
 

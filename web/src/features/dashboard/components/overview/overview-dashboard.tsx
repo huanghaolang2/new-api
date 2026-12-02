@@ -51,7 +51,13 @@ import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { fetchTokenKey, getApiKeys } from '@/features/keys/api'
 import type { ApiKey } from '@/features/keys/types'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+import { canOpenCompanyPage } from '@/lib/admin-permissions'
 import { getUserModels } from '@/lib/api'
+import {
+  CompanyAccess,
+  hasCompanyAccess,
+  isCompanyUser,
+} from '@/lib/company-access'
 import { handleServerError } from '@/lib/handle-server-error'
 import { MOTION_TRANSITION } from '@/lib/motion'
 import { ROLE } from '@/lib/roles'
@@ -91,6 +97,7 @@ type DashboardActionPath =
   | '/channels'
   | '/usage-logs'
   | '/pricing'
+  | '/models'
 
 interface StartStep {
   title: string
@@ -465,6 +472,9 @@ export function OverviewDashboard() {
   const setupGuideId = useId()
   const setupGuideToggleRef = useRef<HTMLButtonElement>(null)
   const user = useAuthStore((state) => state.auth.user)
+  const company = isCompanyUser(user)
+  const personal =
+    !company || hasCompanyAccess(user, CompanyAccess.PersonalRead)
   const { items: apiInfoItems } = useApiInfo()
   const {
     apiInfo: showApiInfoPanel,
@@ -483,6 +493,7 @@ export function OverviewDashboard() {
 
   const apiKeysQuery = useQuery({
     queryKey: ['dashboard', 'overview', 'api-keys'],
+    enabled: !company,
     queryFn: async () => {
       const result = requireServerSuccess(await getApiKeys({ p: 1, size: 10 }))
       return result.success ? (result.data?.items ?? []) : []
@@ -492,6 +503,7 @@ export function OverviewDashboard() {
 
   const modelsQuery = useQuery({
     queryKey: ['dashboard', 'overview', 'user-models'],
+    enabled: !company,
     queryFn: async () => {
       const result = requireServerSuccess(await getUserModels())
       return result.success ? (result.data ?? []) : []
@@ -563,8 +575,13 @@ export function OverviewDashboard() {
   )
 
   const visibleQuickActions = useMemo(
-    () => quickActions.filter((action) => !action.adminOnly || isAdmin),
-    [isAdmin, quickActions]
+    () =>
+      quickActions.filter((action) =>
+        company
+          ? canOpenCompanyPage(user, action.to)
+          : !action.adminOnly || user?.role === ROLE.SUPER_ADMIN
+      ),
+    [company, quickActions, user]
   )
 
   const heroSignals = useMemo<HeroSignal[]>(
@@ -631,7 +648,7 @@ export function OverviewDashboard() {
     <SectionPageLayout>
       <SectionPageLayout.Title>{t('Overview')}</SectionPageLayout.Title>
       <SectionPageLayout.Actions>
-        {setupStatusReady && setupComplete && (
+        {!company && setupStatusReady && setupComplete && (
           <Button
             ref={setupGuideToggleRef}
             variant='ghost'
@@ -648,7 +665,7 @@ export function OverviewDashboard() {
       <SectionPageLayout.Content>
         <div className='flex flex-col gap-4'>
           <div id={setupGuideId} hidden={!setupGuideExpanded}>
-            {setupGuideExpanded && (
+            {!company && setupGuideExpanded && (
               <CardStaggerContainer className='grid items-stretch gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]'>
                 <CardStaggerItem className='bg-card h-full overflow-hidden rounded-2xl border shadow-xs'>
                   <div className='relative h-full overflow-hidden p-4 sm:p-5'>
@@ -731,7 +748,7 @@ export function OverviewDashboard() {
               </CardStaggerContainer>
             )}
           </div>
-          {!setupGuideExpanded && !setupComplete && (
+          {!company && !setupGuideExpanded && !setupComplete && (
             <CardStaggerContainer>
               <CardStaggerItem className='bg-card overflow-hidden rounded-2xl border shadow-xs'>
                 <div className='relative overflow-hidden px-4 py-3 sm:px-5'>
@@ -787,7 +804,14 @@ export function OverviewDashboard() {
             </CardStaggerContainer>
           )}
 
-          <SummaryCards />
+          {company && (
+            <div className='flex flex-wrap gap-2'>
+              {visibleQuickActions.map((action) => (
+                <CompactQuickAction key={action.to} action={action} />
+              ))}
+            </div>
+          )}
+          {personal && <SummaryCards />}
 
           {showContentPanels && (
             <CardStaggerContainer
