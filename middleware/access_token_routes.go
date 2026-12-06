@@ -48,6 +48,11 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/company/key-issues/models":       accessTokenSessionRule,
 	"GET /api/company/key-issues/models":        accessTokenSessionRule,
 	"POST /api/company/key-issues":              accessTokenSessionRule,
+	"GET /api/company/logs":                   accessTokenSessionRule,
+	"GET /api/company/logs/stat":              accessTokenSessionRule,
+	"GET /api/company/logs/export":            accessTokenSessionRule,
+	"GET /api/company/data":                   accessTokenSessionRule,
+	"GET /api/company/data/flow":              accessTokenSessionRule,
 	// router/api-router.go: top level
 	"GET /api/models":                     accessTokenScopeRule("profile:read"),
 	"GET /api/status/test":                accessTokenScopeRule("log:read"),

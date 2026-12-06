@@ -365,6 +365,108 @@ func TestCompanySessionEmployeeDataAfterRevocation(t *testing.T) {
 	assert.Equal(t, other.RemainQuota, saved.RemainQuota)
 }
 
+func TestCompanyAdminLogsAndDashboardScope(t *testing.T) {
+	f, admin := newCompanyLoginHTTP(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Token{}, &model.CompanyKeyIssue{}, &model.QuotaData{}))
+	require.NoError(t, model.LOG_DB.AutoMigrate(&model.Log{}))
+	f.GET("/api/company/logs", middleware.UserAuth(), GetCompanyLogs)
+	f.GET("/api/company/logs/stat", middleware.UserAuth(), GetCompanyLogsStat)
+	f.GET("/api/company/data", middleware.UserAuth(), GetCompanyQuotaDates)
+	f.GET("/api/company/data/flow", middleware.UserAuth(), GetCompanyFlowQuotaDates)
+
+	now := time.Now().Unix()
+	ownPersonal := seedToken(t, model.DB, admin.Id, "own personal key", "test-own-personal")
+	empA := model.User{Username: "co_emp_a", DisplayName: "Alice Zhang", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AffCode: "emp_a"}
+	empB := model.User{Username: "co_emp_b", DisplayName: "Bob Li", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AffCode: "emp_b"}
+	localUser := model.User{Username: "local_bob", DisplayName: "Bob Local", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AffCode: "local_b"}
+	require.NoError(t, model.DB.Create(&empA).Error)
+	require.NoError(t, model.DB.Create(&empB).Error)
+	require.NoError(t, model.DB.Create(&localUser).Error)
+
+	binding, err := model.CompanyBindingForUser(model.DB, admin.Id)
+	require.NoError(t, err)
+	require.NotNil(t, binding)
+	require.NoError(t, model.DB.Create(&model.UserOAuthBinding{UserId: empA.Id, ProviderId: binding.ProviderId, ProviderUserId: "sub-a"}).Error)
+	require.NoError(t, model.DB.Create(&model.UserOAuthBinding{UserId: empB.Id, ProviderId: binding.ProviderId, ProviderUserId: "sub-b"}).Error)
+
+	keyA := seedToken(t, model.DB, empA.Id, "company key A", "test-key-a")
+	keyB := seedToken(t, model.DB, empB.Id, "company key B", "test-key-b")
+	keyLocal := seedToken(t, model.DB, localUser.Id, "local key", "test-key-local")
+	require.NoError(t, model.DB.Create(&model.CompanyKeyIssue{IssuerID: admin.Id, OwnerID: empA.Id, TokenID: keyA.Id, Subject: "sub-a", Name: keyA.Name, OperationID: "op-a"}).Error)
+	require.NoError(t, model.DB.Create(&model.CompanyKeyIssue{IssuerID: admin.Id, OwnerID: empB.Id, TokenID: keyB.Id, Subject: "sub-b", Name: keyB.Name, OperationID: "op-b"}).Error)
+
+	for _, entry := range []struct {
+		user  model.User
+		token *model.Token
+		quota int
+	}{
+		{*admin, ownPersonal, 100},
+		{empA, keyA, 250},
+		{empB, keyB, 400},
+		{localUser, keyLocal, 999},
+	} {
+		require.NoError(t, model.LOG_DB.Create(&model.Log{
+			UserId: entry.user.Id, Username: entry.user.Username, TokenId: entry.token.Id, TokenName: entry.token.Name,
+			ModelName: "gpt-4o", ChannelId: 77, ChannelName: "secret-channel", CreatedAt: now, Type: model.LogTypeConsume, Quota: entry.quota,
+		}).Error)
+		require.NoError(t, model.DB.Create(&model.QuotaData{
+			UserID: entry.user.Id, Username: entry.user.Username, ModelName: "gpt-4o", TokenID: entry.token.Id,
+			ChannelID: 77, CreatedAt: now, UseGroup: "default", Count: 1, Quota: entry.quota,
+		}).Error)
+	}
+
+	state, cookie := f.start()
+	login := decodeAPIResponse(t, f.callback(state, "", cookie))
+	require.True(t, login.Success)
+	var bundle struct {
+		AccessToken string `json:"access_token"`
+	}
+	require.NoError(t, common.Unmarshal(login.Data, &bundle))
+
+	window := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-60, now+60)
+
+	// 1. All company-issued keys only (excludes ownPersonal and localUser, strips channel)
+	logsRes := decodeAPIResponse(t, f.request("GET", "/api/company/logs?"+window, nil, bundle.AccessToken))
+	require.True(t, logsRes.Success)
+	body := string(logsRes.Data)
+	assert.Contains(t, body, keyA.Name)
+	assert.Contains(t, body, keyB.Name)
+	assert.Contains(t, body, "Alice Zhang")
+	assert.Contains(t, body, "Bob Li")
+	assert.NotContains(t, body, ownPersonal.Name)
+	assert.NotContains(t, body, keyLocal.Name)
+	assert.NotContains(t, body, "secret-channel")
+
+	// 2. Username filter matches DisplayName (Alice) and excludes Bob
+	filteredRes := decodeAPIResponse(t, f.request("GET", "/api/company/logs?"+window+"&username=Alice", nil, bundle.AccessToken))
+	require.True(t, filteredRes.Success)
+	assert.Contains(t, string(filteredRes.Data), keyA.Name)
+	assert.NotContains(t, string(filteredRes.Data), keyB.Name)
+
+	// 3. Stats & Dashboard (/api/company/data, /api/company/data/flow) respect same scope & username filter
+	statRes := decodeAPIResponse(t, f.request("GET", "/api/company/logs/stat?"+window+"&username=Alice", nil, bundle.AccessToken))
+	require.True(t, statRes.Success)
+	assert.Contains(t, string(statRes.Data), `"quota":250`)
+
+	dataRes := decodeAPIResponse(t, f.request("GET", "/api/company/data?"+window+"&username=Bob", nil, bundle.AccessToken))
+	require.True(t, dataRes.Success)
+	assert.Contains(t, string(dataRes.Data), `"quota":400`)
+	assert.NotContains(t, string(dataRes.Data), "Bob Local")
+
+	flowRes := decodeAPIResponse(t, f.request("GET", "/api/company/data/flow?"+window, nil, bundle.AccessToken))
+	require.True(t, flowRes.Success)
+	assert.Contains(t, string(flowRes.Data), keyA.Name)
+	assert.NotContains(t, string(flowRes.Data), keyLocal.Name)
+	assert.NotContains(t, string(flowRes.Data), `"channel_id":77`)
+
+	// 4. Ordinary employee (without platform_admin) is forbidden on all company log/data endpoints
+	f.codes = []string{"platform_account"}
+	for _, path := range []string{"/api/company/logs?" + window, "/api/company/logs/stat?" + window, "/api/company/data?" + window, "/api/company/data/flow?" + window} {
+		w := f.request("GET", path, nil, bundle.AccessToken)
+		assert.Equal(t, http.StatusForbidden, w.Code, path)
+	}
+}
+
 func TestCompanyOAuthRecovery(t *testing.T) {
 	f, _ := newCompanyLoginHTTP(t)
 	state, browser := f.start()

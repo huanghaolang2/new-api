@@ -93,7 +93,8 @@ async function renderLogs(props: {
       }
     } else if (
       url.startsWith('/api/log?') ||
-      url.startsWith('/api/log/self?')
+      url.startsWith('/api/log/self?') ||
+      url.startsWith('/api/company/logs?')
     ) {
       data = { items: records, total: records.length }
     } else if (url === '/api/group/') {

@@ -93,9 +93,11 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   )
   const {
     isAdminView: isAdmin,
+    isCompanyAdminView,
     isRootView: isRoot,
     viewAccess,
   } = useLogsViewScope()
+  const showUserColumn = isAdmin || isCompanyAdminView
   const isMobile = useMediaQuery('(max-width: 640px)')
   const searchParams = route.useSearch()
   const userId = useAuthStore((state) => state.auth.user?.id)
@@ -145,16 +147,20 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       { columnId: 'model_name', searchKey: 'model', type: 'string' as const },
       { columnId: 'token_name', searchKey: 'token', type: 'string' as const },
       { columnId: 'group', searchKey: 'group', type: 'string' as const },
+      ...(showUserColumn
+        ? [
+            {
+              columnId: 'username',
+              searchKey: 'username',
+              type: 'string' as const,
+            },
+          ]
+        : []),
       ...(isAdmin
         ? [
             {
               columnId: 'channel',
               searchKey: 'channel',
-              type: 'string' as const,
-            },
-            {
-              columnId: 'username',
-              searchKey: 'username',
               type: 'string' as const,
             },
           ]
@@ -167,6 +173,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       'logs',
       logCategory,
       viewAccess,
+      isCompanyAdminView,
       pagination.pageIndex + 1,
       pagination.pageSize,
       columnFilters,
@@ -177,6 +184,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       const result = await fetchLogsByCategory({
         logCategory,
         isAdmin,
+        isCompanyAdmin: isCompanyAdminView,
         page: pagination.pageIndex + 1,
         pageSize: pagination.pageSize,
         searchParams,
@@ -205,7 +213,8 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     logCategory,
     isAdmin,
     isRoot,
-    showBillingSource
+    showBillingSource,
+    showUserColumn
   )
   const isLoadingData = isLoading || (isFetching && !data)
 

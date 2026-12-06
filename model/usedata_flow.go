@@ -54,6 +54,31 @@ func getSelfFlowQuotaData(startTime int64, endTime int64, userID int) ([]*FlowQu
 	return rows, fillFlowTokenNames(rows)
 }
 
+func GetCompanyFlowQuotaData(startTime int64, endTime int64, tokenIDs []int, displayNames map[int]string) ([]*FlowQuotaData, error) {
+	if len(tokenIDs) == 0 {
+		return []*FlowQuotaData{}, nil
+	}
+	rows := make([]*FlowQuotaData, 0)
+	err := flowQuotaBaseQuery(startTime, endTime).
+		Select("user_id, username, token_id, use_group, model_name, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used").
+		Where("token_id IN ?", tokenIDs).
+		Group("user_id, username, token_id, use_group, model_name").
+		Order("quota DESC").
+		Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	if err := fillFlowTokenNames(rows); err != nil {
+		return rows, err
+	}
+	for _, row := range rows {
+		if name := displayNames[row.UserID]; name != "" {
+			row.Username = name
+		}
+	}
+	return rows, nil
+}
+
 func getAdminFlowQuotaData(startTime int64, endTime int64, username string) ([]*FlowQuotaData, error) {
 	rows := make([]*FlowQuotaData, 0)
 	query := flowQuotaBaseQuery(startTime, endTime).

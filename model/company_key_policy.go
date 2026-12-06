@@ -35,6 +35,54 @@ func companyManagedKeys(db *gorm.DB, providerID int) *gorm.DB {
 		Select("i.token_id, i.owner_id, u.display_name AS recipient_name, t.name, t.model_limits, t.unlimited_quota, t.remain_quota, i.revision, u." + commonGroupCol + " AS owner_group")
 }
 
+// CompanyIssuedLogScope returns the token IDs issued by this company provider
+// (optionally filtered by employee display name or username) and a map of
+// owner_id -> display name for UI rendering.
+func CompanyIssuedLogScope(ctx context.Context, providerID int, usernameFilter string) ([]int, map[int]string, error) {
+	if providerID <= 0 {
+		return nil, map[int]string{}, nil
+	}
+	q := DB.WithContext(ctx).Table("company_key_issues AS i").
+		Joins("JOIN user_oauth_bindings AS b ON b.user_id = i.owner_id AND b.provider_user_id = i.subject").
+		Joins("JOIN users AS u ON u.id = i.owner_id AND u.deleted_at IS NULL").
+		Where("b.provider_id = ? AND u.role = ?", providerID, common.RoleCommonUser)
+	if usernameFilter != "" {
+		rawPattern := usernameFilter
+		if !strings.Contains(rawPattern, "%") {
+			rawPattern = "%" + rawPattern + "%"
+		}
+		pattern, err := sanitizeLikePattern(rawPattern)
+		if err != nil {
+			return nil, nil, err
+		}
+		q = q.Where("(u.display_name LIKE ? ESCAPE '!' OR u.username LIKE ? ESCAPE '!')", pattern, pattern)
+	}
+	var rows []struct {
+		TokenID     int    `gorm:"column:token_id"`
+		OwnerID     int    `gorm:"column:owner_id"`
+		DisplayName string `gorm:"column:display_name"`
+		Username    string `gorm:"column:username"`
+	}
+	if err := q.Select("DISTINCT i.token_id, i.owner_id, u.display_name, u.username").Scan(&rows).Error; err != nil {
+		return nil, nil, err
+	}
+	tokenIDs := make([]int, 0, len(rows))
+	displayNames := make(map[int]string, len(rows))
+	for _, r := range rows {
+		if r.TokenID > 0 {
+			tokenIDs = append(tokenIDs, r.TokenID)
+		}
+		if r.OwnerID > 0 {
+			name := strings.TrimSpace(r.DisplayName)
+			if name == "" {
+				name = r.Username
+			}
+			displayNames[r.OwnerID] = name
+		}
+	}
+	return tokenIDs, displayNames, nil
+}
+
 func ListCompanyKeyPolicies(ctx context.Context, providerID, offset, limit int) ([]CompanyKeyPolicy, int64, error) {
 	q := companyManagedKeys(DB.WithContext(ctx), providerID)
 	var total int64

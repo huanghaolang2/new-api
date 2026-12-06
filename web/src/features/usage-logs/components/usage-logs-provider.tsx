@@ -20,6 +20,7 @@ import { createContext, useContext, useState, type ReactNode } from 'react'
 
 /* eslint-disable react-refresh/only-export-components */
 import { dashboardRole } from '@/lib/admin-permissions'
+import { CompanyAccess, hasCompanyAccess } from '@/lib/company-access'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -103,11 +104,14 @@ export function useUsageLogsContext() {
  * mine" is treated exactly like a regular user for that view.
  */
 export function useLogsViewScope() {
-  const role = useAuthStore(({ auth }) => dashboardRole(auth.user))
+  const user = useAuthStore(({ auth }) => auth.user)
+  const role = dashboardRole(user)
+  const isCompanyKeyAdmin = hasCompanyAccess(user, CompanyAccess.KeyIssue)
   const { viewScope, setViewScope } = useUsageLogsContext()
-  const canManageScope = role >= ROLE.ADMIN
+  const canManageScope = role >= ROLE.ADMIN || isCompanyKeyAdmin
   const viewAccess = resolveLogsViewAccess(role, viewScope)
   const isAdminView = viewAccess !== 'self'
+  const isCompanyAdminView = !isAdminView && isCompanyKeyAdmin && viewScope === 'all'
   const isRootView = viewAccess === 'root'
 
   return {
@@ -115,6 +119,7 @@ export function useLogsViewScope() {
     viewScope,
     setViewScope,
     isAdminView,
+    isCompanyAdminView,
     isRootView,
     viewAccess,
   }

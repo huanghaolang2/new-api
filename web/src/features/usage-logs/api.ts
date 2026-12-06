@@ -37,14 +37,20 @@ import type {
 // Generic API Helpers
 // ============================================================================
 
-function buildApiPath(endpoint: string, isAdmin: boolean): string {
+function buildApiPath(
+  endpoint: string,
+  isAdmin: boolean,
+  isCompanyAdmin = false
+): string {
+  if (isCompanyAdmin && endpoint === '/api/log') return '/api/company/logs'
   return isAdmin ? endpoint : `${endpoint}/self`
 }
 
 async function fetchLogs<T>(
   endpoint: string,
   params: T,
-  isAdmin: boolean
+  isAdmin: boolean,
+  isCompanyAdmin = false
 ): Promise<GetLogsResponse> {
   const paramRecord = params as unknown as Record<string, unknown>
   const queryParams = buildQueryParams({
@@ -52,7 +58,7 @@ async function fetchLogs<T>(
     page_size: paramRecord.page_size || 20,
     ...params,
   })
-  const path = buildApiPath(endpoint, isAdmin)
+  const path = buildApiPath(endpoint, isAdmin, isCompanyAdmin)
   const res = await api.get(`${path}?${queryParams}`)
   return res.data
 }
@@ -60,12 +66,13 @@ async function fetchLogs<T>(
 async function fetchLogStats<T>(
   endpoint: string,
   params: T,
-  isAdmin: boolean
+  isAdmin: boolean,
+  isCompanyAdmin = false
 ): Promise<GetLogStatsResponse> {
   const queryParams = buildQueryParams(
     params as unknown as Record<string, unknown>
   )
-  const path = buildApiPath(endpoint, isAdmin)
+  const path = buildApiPath(endpoint, isAdmin, isCompanyAdmin)
   const res = await api.get(`${path}/stat?${queryParams}`)
   return res.data
 }
@@ -77,12 +84,19 @@ async function fetchLogStats<T>(
 export const getAllLogs = (params: GetLogsParams = {}) =>
   fetchLogs('/api/log', params, true)
 
+export const getCompanyLogs = (params: Omit<GetLogsParams, 'channel'> = {}) =>
+  fetchLogs('/api/log', params, false, true)
+
 export const getUserLogs = (
   params: Omit<GetLogsParams, 'username' | 'channel'> = {}
 ) => fetchLogs('/api/log', params, false)
 
 export const getLogStats = (params: GetLogStatsParams = {}) =>
   fetchLogStats('/api/log', params, true)
+
+export const getCompanyLogStats = (
+  params: Omit<GetLogStatsParams, 'channel'> = {}
+) => fetchLogStats('/api/log', params, false, true)
 
 export const getUserLogStats = (
   params: Omit<GetLogStatsParams, 'username' | 'channel'> = {}
@@ -96,13 +110,14 @@ export const getUserLogStats = (
 export async function exportLogs(
   params: GetLogsParams,
   isAdmin: boolean,
-  options: { signal: AbortSignal; onLog: (log: UsageLog) => void }
+  options: { signal: AbortSignal; onLog: (log: UsageLog) => void },
+  isCompanyAdmin = false
 ): Promise<number> {
   const queryParams = buildQueryParams(
     params as unknown as Record<string, unknown>
   )
   const response = await fetch(
-    `${buildApiPath('/api/log', isAdmin)}/export?${queryParams}`,
+    `${buildApiPath('/api/log', isAdmin, isCompanyAdmin)}/export?${queryParams}`,
     {
       credentials: 'include',
       headers: await getFreshAuthHeaders(),

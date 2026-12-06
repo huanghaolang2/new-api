@@ -25,7 +25,7 @@ import { formatLogQuota } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
-import { getLogStats, getUserLogStats } from '../api'
+import { getCompanyLogStats, getLogStats, getUserLogStats } from '../api'
 import { DEFAULT_LOG_STATS } from '../constants'
 import { buildApiParams } from '../lib/utils'
 import { useLogsViewScope, useUsageLogsContext } from './usage-logs-provider'
@@ -50,12 +50,12 @@ function StatBadge(props: {
 
 export function CommonLogsStats() {
   const { t } = useTranslation()
-  const { isAdminView: isAdmin } = useLogsViewScope()
+  const { isAdminView: isAdmin, isCompanyAdminView } = useLogsViewScope()
   const searchParams = route.useSearch()
   const { sensitiveVisible } = useUsageLogsContext()
 
   const { data: stats, isLoading } = useQuery({
-    queryKey: ['usage-logs-stats', isAdmin, searchParams],
+    queryKey: ['usage-logs-stats', isAdmin, isCompanyAdminView, searchParams],
     queryFn: async () => {
       const params = buildApiParams({
         page: 1,
@@ -63,11 +63,14 @@ export function CommonLogsStats() {
         searchParams,
         columnFilters: [],
         isAdmin,
+        isCompanyAdmin: isCompanyAdminView,
       })
 
-      const result = isAdmin
-        ? requireServerSuccess(await getLogStats(params))
-        : requireServerSuccess(await getUserLogStats(params))
+      const result = isCompanyAdminView
+        ? requireServerSuccess(await getCompanyLogStats(params))
+        : isAdmin
+          ? requireServerSuccess(await getLogStats(params))
+          : requireServerSuccess(await getUserLogStats(params))
 
       return result.success
         ? result.data || DEFAULT_LOG_STATS

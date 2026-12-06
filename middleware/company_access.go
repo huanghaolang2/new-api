@@ -27,7 +27,9 @@ func companyRouteAllowed(c *gin.Context, subject *common.CompanySubject) bool {
 		"POST /api/token/:id/key", "POST /api/token/batch/keys", "GET /api/log/self", "GET /api/log/self/stat", "GET /api/log/self/search", "GET /api/log/self/export",
 		"GET /api/data/self", "GET /api/data/flow/self", "GET /api/models", "GET /api/user/models", "GET /api/user/self/groups":
 		needed = common.CompanyPersonalRead
-	case "GET /api/company/key-issues", "GET /api/company/key-issues/managed/:id", "PATCH /api/company/key-issues/managed/:id", "POST /api/company/key-issues/recipients", "POST /api/company/key-issues/models", "GET /api/company/key-issues/models", "POST /api/company/key-issues":
+	case "GET /api/company/key-issues", "GET /api/company/key-issues/managed/:id", "PATCH /api/company/key-issues/managed/:id", "POST /api/company/key-issues/recipients", "POST /api/company/key-issues/models", "GET /api/company/key-issues/models", "POST /api/company/key-issues",
+		"GET /api/company/logs", "GET /api/company/logs/stat", "GET /api/company/logs/export",
+		"GET /api/company/data", "GET /api/company/data/flow":
 		needed = common.CompanyKeyIssue
 	default:
 		return false

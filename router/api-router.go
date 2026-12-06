@@ -463,4 +463,9 @@ func registerCompanyKeyRoutes(apiRouter *gin.RouterGroup) {
 	apiRouter.POST("/company/key-issues/models", middleware.DisableCache(), middleware.UserAuth(), controller.PreviewCompanyKeyModels)
 	apiRouter.GET("/company/key-issues/models", middleware.DisableCache(), middleware.UserAuth(), controller.PreviewCompanyKeyModels)
 	apiRouter.POST("/company/key-issues", middleware.DisableCache(), middleware.UserAuth(), middleware.UserCriticalRateLimit("company-key-issue"), controller.CreateCompanyKeyIssue)
+	apiRouter.GET("/company/logs", middleware.DisableCache(), middleware.UserAuth(), controller.GetCompanyLogs)
+	apiRouter.GET("/company/logs/stat", middleware.DisableCache(), middleware.UserAuth(), controller.GetCompanyLogsStat)
+	apiRouter.GET("/company/logs/export", middleware.DisableCache(), middleware.UserAuth(), controller.ExportCompanyLogs)
+	apiRouter.GET("/company/data", middleware.DisableCache(), middleware.UserAuth(), controller.GetCompanyQuotaDates)
+	apiRouter.GET("/company/data/flow", middleware.DisableCache(), middleware.UserAuth(), controller.GetCompanyFlowQuotaDates)
 }

@@ -47,6 +47,7 @@ import type {
   DashboardFilters,
 } from '@/features/dashboard/types'
 import { dashboardRole } from '@/lib/admin-permissions'
+import { CompanyAccess, hasCompanyAccess } from '@/lib/company-access'
 import { ROLE } from '@/lib/roles'
 import { getRollingDateRange, type TimeGranularity } from '@/lib/time'
 import { cn } from '@/lib/utils'
@@ -101,8 +102,11 @@ const SectionDivider = ({ label }: { label: string }) => (
 export function ModelsFilter(props: ModelsFilterProps) {
   const { t } = useTranslation()
   // 使用已缓存的用户数据，避免重复调用 API
-  const role = useAuthStore((state) => dashboardRole(state.auth.user))
+  const user = useAuthStore((state) => state.auth.user)
+  const role = dashboardRole(user)
   const isAdmin = role >= ROLE.ADMIN
+  const isCompanyAdmin = hasCompanyAccess(user, CompanyAccess.KeyIssue)
+  const canFilterUsername = isAdmin || isCompanyAdmin
 
   const [open, setOpen] = useState(false)
   const [filters, setFilters] = useState<DashboardFilters>(
@@ -285,7 +289,7 @@ export function ModelsFilter(props: ModelsFilterProps) {
           </div>
 
           {/* Admin-only fields */}
-          {isAdmin && (
+          {canFilterUsername && (
             <>
               <SectionDivider label={t('Admin Only')} />
 

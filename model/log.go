@@ -490,6 +490,7 @@ type LogFilter struct {
 	Group             string
 	RequestId         string
 	UpstreamRequestId string
+	TokenIDs          *[]int
 }
 
 func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
@@ -523,6 +524,13 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 	}
 	if f.Group != "" {
 		tx = tx.Where("logs."+logGroupCol+" = ?", f.Group)
+	}
+	if f.TokenIDs != nil {
+		if len(*f.TokenIDs) == 0 {
+			tx = tx.Where("1 = 0")
+		} else {
+			tx = tx.Where("logs.token_id IN ?", *f.TokenIDs)
+		}
 	}
 	return tx, nil
 }
@@ -615,6 +623,87 @@ func GetUserLogs(userId int, filter LogFilter, startIdx int, num int) (logs []*L
 
 	formatUserLogs(logs, startIdx)
 	return logs, total, err
+}
+
+func formatCompanyAdminLog(log *Log, displayNames map[int]string) {
+	log.ChannelId = 0
+	log.ChannelName = ""
+	log.Other = formatLogOtherJSON(log.Other, logOtherVisibilityUser)
+	if name := displayNames[log.UserId]; name != "" {
+		log.Username = name
+	}
+}
+
+func GetCompanyLogs(ctx context.Context, tokenIDs []int, displayNames map[int]string, filter LogFilter, startIdx int, num int) ([]*Log, int64, error) {
+	if len(tokenIDs) == 0 {
+		return []*Log{}, 0, nil
+	}
+	filter.TokenIDs = &tokenIDs
+	filter.Username = ""
+	filter.Channel = 0
+	tx, err := filter.apply(LOG_DB.WithContext(ctx))
+	if err != nil {
+		return nil, 0, err
+	}
+	var total int64
+	if err := tx.Model(&Log{}).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	order := "logs.created_at desc, logs.id desc"
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		order = clickHouseLogOrder("logs.")
+	}
+	var logs []*Log
+	if err := tx.Order(order).Limit(num).Offset(startIdx).Find(&logs).Error; err != nil {
+		return nil, 0, err
+	}
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		assignDisplayLogIds(logs, startIdx)
+	}
+	for _, log := range logs {
+		formatCompanyAdminLog(log, displayNames)
+	}
+	return logs, total, nil
+}
+
+func SumCompanyUsedQuota(ctx context.Context, tokenIDs []int, filter LogFilter) (Stat, error) {
+	if len(tokenIDs) == 0 {
+		return Stat{}, nil
+	}
+	filter.TokenIDs = &tokenIDs
+	filter.Username = ""
+	filter.Channel = 0
+	filter.Type = LogTypeConsume
+	query, err := filter.apply(LOG_DB.WithContext(ctx).Table("logs"))
+	if err != nil {
+		return Stat{}, err
+	}
+	rateQuery := query.Session(&gorm.Session{})
+	feeQuery := rateQuery
+	if filter.StartTimestamp != 0 {
+		feeQuery = feeQuery.Where("logs.created_at >= ?", filter.StartTimestamp)
+	}
+	if filter.EndTimestamp != 0 {
+		feeQuery = feeQuery.Where("logs.created_at <= ?", filter.EndTimestamp)
+	}
+	return sumConsumeLogQuota(feeQuery, rateQuery)
+}
+
+func StreamCompanyLogs(ctx context.Context, tokenIDs []int, displayNames map[int]string, filter LogFilter, fn func(*Log) error) error {
+	if len(tokenIDs) == 0 {
+		return nil
+	}
+	filter.TokenIDs = &tokenIDs
+	filter.Username = ""
+	filter.Channel = 0
+	tx, err := filter.apply(LOG_DB.WithContext(ctx))
+	if err != nil {
+		return err
+	}
+	return streamLogs(tx, "logs.created_at desc, logs.id desc", func(log *Log) error {
+		formatCompanyAdminLog(log, displayNames)
+		return fn(log)
+	})
 }
 
 // StreamAllLogs calls fn with each log matching filter, newest first, as an

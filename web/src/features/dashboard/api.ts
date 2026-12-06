@@ -41,9 +41,14 @@ export async function getUserQuotaDates(
     default_time?: string
     username?: string
   },
-  isAdmin = false
+  isAdmin = false,
+  isCompanyAdmin = false
 ) {
-  const endpoint = isAdmin ? '/api/data' : '/api/data/self'
+  const endpoint = isCompanyAdmin
+    ? '/api/company/data'
+    : isAdmin
+      ? '/api/data'
+      : '/api/data/self'
   const res = await api.get<{ success: boolean; data: QuotaDataItem[] }>(
     endpoint,
     { params }
@@ -73,9 +78,14 @@ export async function getFlowQuotaDates(
     default_time?: string
     username?: string
   },
-  isAdmin = false
+  isAdmin = false,
+  isCompanyAdmin = false
 ) {
-  const endpoint = isAdmin ? '/api/data/flow' : '/api/data/flow/self'
+  const endpoint = isCompanyAdmin
+    ? '/api/company/data/flow'
+    : isAdmin
+      ? '/api/data/flow'
+      : '/api/data/flow/self'
   const res = await api.get<{
     success: boolean
     data?: FlowQuotaDataItem[]

@@ -191,3 +191,24 @@ func GetAllQuotaDates(startTime int64, endTime int64, username string) (quotaDat
 	err = DB.Table("quota_data").Select("model_name, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used, sum(cache_read_tokens) as cache_read_tokens, sum(cache_creation_tokens) as cache_creation_tokens, created_at").Where("created_at >= ? and created_at <= ?", startTime, endTime).Group("model_name, created_at").Find(&quotaDatas).Error
 	return quotaDatas, err
 }
+
+func GetCompanyQuotaDates(startTime int64, endTime int64, tokenIDs []int, displayNames map[int]string) ([]*QuotaData, error) {
+	if len(tokenIDs) == 0 {
+		return []*QuotaData{}, nil
+	}
+	var quotaDatas []*QuotaData
+	err := DB.Table("quota_data").
+		Select("user_id, username, model_name, created_at, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used, sum(cache_read_tokens) as cache_read_tokens, sum(cache_creation_tokens) as cache_creation_tokens").
+		Where("token_id IN ? and created_at >= ? and created_at <= ?", tokenIDs, startTime, endTime).
+		Group("user_id, username, model_name, created_at").
+		Find(&quotaDatas).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range quotaDatas {
+		if name := displayNames[item.UserID]; name != "" {
+			item.Username = name
+		}
+	}
+	return quotaDatas, nil
+}

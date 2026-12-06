@@ -61,6 +61,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { getFlowQuotaDates } from '@/features/dashboard/api'
+import { CompanyAccess, hasCompanyAccess } from '@/lib/company-access'
 import {
   buildDashboardFlowData,
   buildFlowSankeySpec,
@@ -260,9 +261,11 @@ export function FlowCharts(props: FlowChartsProps) {
   const { resolvedTheme, themeReady } = useChartTheme()
   const textColor = useThemeColor('--foreground')
   const chartInstanceRef = useRef<IVChart | null>(null)
-  const role = useAuthStore((state) => dashboardRole(state.auth.user))
+  const user = useAuthStore((state) => state.auth.user)
+  const role = dashboardRole(user)
   const isRoot = role >= ROLE.SUPER_ADMIN
   const isAdmin = role >= ROLE.ADMIN
+  const isCompanyAdmin = hasCompanyAccess(user, CompanyAccess.KeyIssue)
   let flowRole: FlowRole = 'user'
   if (isRoot) {
     flowRole = 'root'
@@ -339,9 +342,11 @@ export function FlowCharts(props: FlowChartsProps) {
     isError,
     isLoading,
   } = useQuery({
-    queryKey: ['dashboard', 'flow', flowQueryParams, flowRole],
+    queryKey: ['dashboard', 'flow', flowQueryParams, flowRole, isCompanyAdmin],
     queryFn: async () =>
-      requireServerSuccess(await getFlowQuotaDates(flowQueryParams, isAdmin)),
+      requireServerSuccess(
+        await getFlowQuotaDates(flowQueryParams, isAdmin, isCompanyAdmin)
+      ),
     select: (res) =>
       requireSuccessfulFlowRows(res, t('Please try again later.')),
     staleTime: 60_000,
