@@ -67,7 +67,11 @@ function useGroupRatios(): Record<string, number | string> {
   return data ?? EMPTY_GROUP_RATIOS
 }
 
-export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
+export function useApiKeysColumns(
+  now: number,
+  manage = false,
+  viewerName?: string
+): ColumnDef<ApiKey>[] {
   const { t, i18n } = useTranslation()
   useSystemConfigStore((state) => state.config.currency)
   const { meta: currency } = getCurrencyDisplay()
@@ -93,6 +97,7 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         ),
         cell: ({ row }) => (
           <Checkbox
+            disabled={!row.getCanSelect()}
             checked={row.getIsSelected()}
             onCheckedChange={(value) => row.toggleSelected(!!value)}
             aria-label={t('Select row')}
@@ -112,6 +117,16 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         size: 180,
         meta: { mobileTitle: true },
       },
+      ...(manage
+        ? [
+            {
+              accessorKey: 'recipient_name',
+              header: t('Recipient'),
+              cell: ({ row }: { row: { original: ApiKey } }) =>
+                row.original.recipient_name || viewerName,
+            },
+          ]
+        : []),
       {
         accessorKey: 'status',
         header: t('Status'),
@@ -153,6 +168,7 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         header: t('Group'),
         cell: ({ row }) => {
           const apiKey = row.original
+          if (apiKey.owned === false) return '—'
           const group = row.getValue('group') as string
           return (
             <ApiKeyGroupCell
@@ -179,7 +195,12 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         id: 'allow_ips',
         accessorKey: 'allow_ips',
         header: t('IP Restriction'),
-        cell: ({ row }) => <IpRestrictionsCell apiKey={row.original} />,
+        cell: ({ row }) =>
+          row.original.owned === false ? (
+            '—'
+          ) : (
+            <IpRestrictionsCell apiKey={row.original} />
+          ),
         enableSorting: false,
         size: 160,
         meta: { mobileHidden: true },
@@ -188,9 +209,12 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         id: 'activity_time',
         accessorKey: 'created_time',
         header: t('Time'),
-        cell: ({ row }) => (
-          <ApiKeyActivityCell apiKey={row.original} now={now} />
-        ),
+        cell: ({ row }) =>
+          row.original.owned === false ? (
+            '—'
+          ) : (
+            <ApiKeyActivityCell apiKey={row.original} now={now} />
+          ),
         size: 220,
         meta: { mobileHidden: true },
       },
@@ -198,6 +222,7 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         accessorKey: 'expired_time',
         header: t('Expires'),
         cell: ({ row }) => {
+          if (row.original.owned === false) return '—'
           const expiredTime = row.getValue('expired_time') as number
           if (expiredTime === -1) {
             return (
@@ -233,6 +258,16 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         meta: { pinned: 'right' as const },
       },
     ],
-    [t, quotaUnit, now, groupRatios, shouldReduceMotion, locale, justNowLabel]
+    [
+      t,
+      manage,
+      viewerName,
+      quotaUnit,
+      now,
+      groupRatios,
+      shouldReduceMotion,
+      locale,
+      justNowLabel,
+    ]
   )
 }

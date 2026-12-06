@@ -18,7 +18,9 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { QueryClient } from '@tanstack/react-query'
 
+import { isCompanyUser } from '@/lib/company-access'
 import { readCachedStatus, statusQueryOptions } from '@/lib/status-query'
+import { useAuthStore, type AuthUser } from '@/stores/auth-store'
 
 export type ModuleAccess = { enabled: boolean; requireAuth: boolean }
 
@@ -157,6 +159,17 @@ export function getModuleAccessFromStatus(
   return parseHeaderNavModulesFromStatus(status)[module] ?? DEFAULTS[module]
 }
 
+export function moduleAccessForUser(
+  access: ModuleAccess,
+  user: AuthUser | null,
+  statusReady = true
+): ModuleAccess {
+  if (isCompanyUser(user) && (!statusReady || access.requireAuth)) {
+    return { ...access, enabled: false }
+  }
+  return access
+}
+
 /**
  * Read module access synchronously from the persisted status snapshot.
  *
@@ -187,7 +200,12 @@ export async function getModuleAccessForGuard(
 ): Promise<ModuleAccess> {
   try {
     const status = await queryClient.fetchQuery(statusQueryOptions)
-    return getModuleAccessFromStatus(status, module)
+    const access = getModuleAccessFromStatus(status, module)
+    return moduleAccessForUser(
+      access,
+      useAuthStore.getState().auth.user,
+      !!status
+    )
   } catch {
     return { enabled: false, requireAuth: true }
   }

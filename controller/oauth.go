@@ -46,6 +46,20 @@ func providerParams(name string) map[string]any {
 	return map[string]any{"provider": name}
 }
 
+// A managed account keeps its company identity throughout a binding flow.
+func allowOAuthAccountBinding(c *gin.Context, userID int) bool {
+	binding, err := model.CompanyBindingForUser(model.DB.WithContext(c.Request.Context()), userID)
+	if err != nil {
+		companyFailure(c, common.CompanyAuthUnavailable, "binding", userID)
+		return false
+	}
+	if binding != nil {
+		companyFailure(c, common.CompanyAccessDenied, "binding", userID)
+		return false
+	}
+	return true
+}
+
 // GenerateOAuthCode generates a state code for OAuth CSRF protection
 func GenerateOAuthCode(c *gin.Context) {
 	var request oauthStateRequest
@@ -93,6 +107,9 @@ func GenerateOAuthCode(c *gin.Context) {
 		userID = identity.UserID
 		sessionID = identity.SessionID
 		if request.Intent == model.AuthFlowIntentBind {
+			if !allowOAuthAccountBinding(c, identity.UserID) {
+				return
+			}
 			defer func() {
 				recordUserSecurityAudit(c, userID, "user.binding_start", map[string]any{"provider": request.Provider, "success": bindingStarted})
 			}()
@@ -201,6 +218,9 @@ func HandleOAuth(c *gin.Context) {
 		consumeMatch.UserId = identity.UserID
 		consumeMatch.SessionId = identity.SessionID
 		if pendingFlow.Intent == model.AuthFlowIntentBind {
+			if !allowOAuthAccountBinding(c, identity.UserID) {
+				return
+			}
 			var payload oauthFlowPayload
 			if err := common.UnmarshalJsonStr(pendingFlow.Payload, &payload); err != nil {
 				writeSecurityOperationError(c, model.ErrAuthFlowInvalid)

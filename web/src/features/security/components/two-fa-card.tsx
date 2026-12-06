@@ -33,6 +33,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { SecureVerificationDialog } from '@/features/auth/secure-verification'
 import { useDialogs } from '@/hooks/use-dialog'
 
+import { useCompanySetupMethod } from '../hooks/use-company-setup-method'
 import { useTwoFA } from '../hooks/use-two-fa'
 import { useTwoFASetup } from '../hooks/use-two-fa-setup'
 import { TwoFABackupDialog } from './dialogs/two-fa-backup-dialog'
@@ -52,6 +53,10 @@ type DialogKey = 'disable' | 'backup'
 export function TwoFACard({ loading: pageLoading }: TwoFACardProps) {
   const { t } = useTranslation()
   const { status, loading, error, refetch } = useTwoFA(!pageLoading)
+  const setupMethod = useCompanySetupMethod(
+    '2fa.setup',
+    !pageLoading && !loading && !status.enabled
+  )
   const dialogs = useDialogs<DialogKey>()
   const setup = useTwoFASetup(refetch)
 
@@ -140,11 +145,16 @@ export function TwoFACard({ loading: pageLoading }: TwoFACardProps) {
                 </div>
               </div>
 
+              {setupMethod.reason && (
+                <p role='status' className='text-muted-foreground text-sm'>
+                  {t(setupMethod.reason)}
+                </p>
+              )}
               {!status.enabled && (
                 <Button
                   className='w-full sm:w-auto xl:w-full 2xl:w-auto'
                   onClick={setup.start}
-                  disabled={setup.active}
+                  disabled={setupMethod.disabled || setup.active}
                 >
                   {t('Enable')}
                 </Button>

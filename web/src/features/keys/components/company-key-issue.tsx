@@ -1,12 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { KeyRound } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
-import { Dialog } from '@/components/dialog'
+import {
+  SideDrawerSection,
+  SideDrawerSectionHeader,
+  sideDrawerFormClassName,
+  sideDrawerFooterClassName,
+} from '@/components/drawer-layout'
 import { MultiSelect } from '@/components/multi-select'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { SheetFooter } from '@/components/ui/sheet'
 import { ModelPriceCell } from '@/features/pricing/components/model-price-cell'
 import type { PricingModel } from '@/features/pricing/types'
 import { api } from '@/lib/api'
@@ -40,37 +48,13 @@ type Envelope<T> = { success: boolean; data: T; message?: string }
 // The employee picker passes a stable subject here. "self" is resolved from
 // the verified company session on the server.
 export function CompanyKeyIssue({
-  recipient,
-  actorId,
-}: {
-  recipient: Recipient
-  actorId: number
-}) {
-  const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={setOpen}
-      title={t('Issue API key')}
-      trigger={<Button size='sm'>{t('Issue API key')}</Button>}
-    >
-      {open && (
-        <CompanyIssueDialogBody
-          actorId={actorId}
-          initialRecipient={recipient}
-        />
-      )}
-    </Dialog>
-  )
-}
-
-function CompanyIssueDialogBody({
   actorId,
   initialRecipient,
+  onClose,
 }: {
   actorId: number
   initialRecipient: Recipient
+  onClose: () => void
 }) {
   const [recipient, setRecipient] = useState(initialRecipient)
   const [choosing, setChoosing] = useState(false)
@@ -86,9 +70,14 @@ function CompanyIssueDialogBody({
           }}
         />
       )}
-      <div hidden={choosing}>
+      <div
+        hidden={choosing}
+        className='flex min-h-0 flex-1 flex-col data-[hidden=true]:hidden'
+        data-hidden={choosing}
+      >
         <IssueForm
           key={recipient.id}
+          onClose={onClose}
           actorId={actorId}
           recipient={recipient}
           onChangeRecipient={() => setChoosing(true)}
@@ -100,10 +89,12 @@ function CompanyIssueDialogBody({
 
 function IssueForm({
   onChangeRecipient,
+  onClose,
   recipient,
   actorId,
 }: {
   recipient: Recipient
+  onClose: () => void
   onChangeRecipient: () => void
   actorId: number
 }) {
@@ -161,151 +152,160 @@ function IssueForm({
     onError: () => {
       void query.refetch()
     },
-    onSuccess: () => {
+    onSuccess: (receipt) => {
+      toast.success(
+        t('API key issued to {{name}}', { name: receipt.recipient_name })
+      )
+      onClose()
       void client.invalidateQueries({ queryKey: ['keys'] })
-      void client.invalidateQueries({
-        queryKey: ['company-issued-keys', actorId],
-      })
     },
   })
   const preview = query.data
-  const receipt = issuance.data
-  if (receipt) {
-    return (
-      <div role='status' className='space-y-2'>
-        <p>
-          {t('API key issued to {{name}}', { name: receipt.recipient_name })}
-        </p>
-        <p>
-          {receipt.name} · #{receipt.key_id}
-        </p>
-        <p>{receipt.models.join(', ')}</p>
-      </div>
-    )
-  }
   const available = preview?.models ?? []
   const valid =
     quotaInputValid(quota) &&
     models.length > 0 &&
     models.every((m) => available.some((item) => item.name === m))
   return (
-    <form
-      className='space-y-4'
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (valid && name.trim() && !issuance.isPending) issuance.mutate()
-      }}
-    >
-      <p>
-        {t('Recipient')}: {preview?.recipient_name ?? recipient.name}
-        {recipient.selection && (
-          <span className='text-muted-foreground ms-2'>ID {recipient.id}</span>
-        )}
-        <Button
-          type='button'
-          variant='link'
-          size='sm'
-          disabled={issuance.isPending}
-          onClick={onChangeRecipient}
-        >
-          {t('Change')}
-        </Button>
-      </p>
-      <div className='space-y-1'>
-        <Label htmlFor='issued-key-name'>{t('Name')}</Label>
-        <Input
-          id='issued-key-name'
-          value={name}
-          maxLength={50}
-          onChange={(e) => setName(e.target.value)}
-          disabled={issuance.isPending}
-        />
-      </div>
-      <div className='space-y-1'>
-        <Label htmlFor='issued-models'>{t('Available Models')}</Label>
-        <MultiSelect
-          id='issued-models'
-          options={available.map((m) => ({ label: m.name, value: m.name }))}
-          selected={models}
-          onChange={setModels}
-          disabled={issuance.isPending || !available.length}
-          placeholder={t('Select models')}
-        />
-      </div>
-      <CompanyKeyQuota
-        value={quota}
-        onChange={setQuota}
-        disabled={issuance.isPending}
-      />
-      {preview && !available.length && (
-        <p role='status'>{t('No models available')}</p>
-      )}
-      {query.isLoading && <p role='status'>{t('Loading...')}</p>}
-      {available
-        .filter((item) => models.includes(item.name))
-        .map((item) => (
-          <div key={item.name}>
-            <strong>{item.name}</strong>
-            {item.price && preview ? (
-              <ModelPriceCell
-                model={{
-                  ...item.price,
-                  group_ratio: { current: preview.group_ratio },
-                }}
-                options={{ selectedGroup: 'current' }}
-              />
-            ) : (
-              <p>{t('Not configured')}</p>
-            )}
-            {item.price &&
-              (item.price.billing_expr ||
-                item.price.billing_plugin_variants?.some(
-                  (v) => v.billing_expr
-                )) && (
-                <details>
-                  <summary className='cursor-pointer text-sm'>
-                    {t('Billing expression')}
-                  </summary>
-                  {item.price.billing_expr && (
-                    <code className='block break-all'>
-                      {item.price.billing_expr}
-                    </code>
-                  )}
-                  {item.price.billing_plugin_variants
-                    ?.filter((v) => v.billing_expr)
-                    .map((v) => (
-                      <p key={v.plugin_key}>
-                        {v.plugin_name}
-                        <code className='block break-all'>
-                          {v.billing_expr}
-                        </code>
-                      </p>
-                    ))}
-                </details>
-              )}
-          </div>
-        ))}
-      {query.error && (
-        <div role='alert'>
-          {getServerErrorMessage(query.error)}{' '}
-          <Button
-            type='button'
-            variant='outline'
-            onClick={() => void query.refetch()}
-          >
-            {t('Retry')}
-          </Button>
-        </div>
-      )}
-      {issuance.error && (
-        <p role='alert'>{getServerErrorMessage(issuance.error)}</p>
-      )}
-      <Button
-        type='submit'
-        disabled={!valid || !name.trim() || issuance.isPending || query.isError}
+    <>
+      <form
+        id='company-key-issue-form'
+        className={sideDrawerFormClassName('gap-5')}
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (valid && name.trim() && !issuance.isPending) issuance.mutate()
+        }}
       >
-        {t('Issue API key')}
-      </Button>
-    </form>
+        <SideDrawerSection>
+          <SideDrawerSectionHeader
+            title={t('Basic Information')}
+            description={t('Set API key basic information')}
+            icon={<KeyRound className='size-4' />}
+            iconTone='info'
+          />
+          <p>
+            {t('Recipient')}: {preview?.recipient_name ?? recipient.name}
+            {recipient.selection && (
+              <span className='text-muted-foreground ms-2'>
+                ID {recipient.id}
+              </span>
+            )}
+            <Button
+              type='button'
+              variant='link'
+              size='sm'
+              disabled={issuance.isPending}
+              onClick={onChangeRecipient}
+            >
+              {t('Change')}
+            </Button>
+          </p>
+          <div className='space-y-1'>
+            <Label htmlFor='issued-key-name'>{t('Name')}</Label>
+            <Input
+              id='issued-key-name'
+              value={name}
+              maxLength={50}
+              onChange={(e) => setName(e.target.value)}
+              disabled={issuance.isPending}
+            />
+          </div>
+          <div className='space-y-1'>
+            <Label htmlFor='issued-models'>{t('Available Models')}</Label>
+            <MultiSelect
+              id='issued-models'
+              options={available.map((m) => ({ label: m.name, value: m.name }))}
+              selected={models}
+              onChange={setModels}
+              disabled={issuance.isPending || !available.length}
+              placeholder={t('Select models')}
+            />
+          </div>
+
+          {preview && !available.length && (
+            <p role='status'>{t('No models available')}</p>
+          )}
+          {query.isLoading && <p role='status'>{t('Loading...')}</p>}
+          {available
+            .filter((item) => models.includes(item.name))
+            .map((item) => (
+              <div key={item.name}>
+                <strong>{item.name}</strong>
+                {item.price && preview ? (
+                  <ModelPriceCell
+                    model={{
+                      ...item.price,
+                      group_ratio: { current: preview.group_ratio },
+                    }}
+                    options={{ selectedGroup: 'current' }}
+                  />
+                ) : (
+                  <p>{t('Not configured')}</p>
+                )}
+                {item.price &&
+                  (item.price.billing_expr ||
+                    item.price.billing_plugin_variants?.some(
+                      (v) => v.billing_expr
+                    )) && (
+                    <details>
+                      <summary className='cursor-pointer text-sm'>
+                        {t('Billing expression')}
+                      </summary>
+                      {item.price.billing_expr && (
+                        <code className='block break-all'>
+                          {item.price.billing_expr}
+                        </code>
+                      )}
+                      {item.price.billing_plugin_variants
+                        ?.filter((v) => v.billing_expr)
+                        .map((v) => (
+                          <p key={v.plugin_key}>
+                            {v.plugin_name}
+                            <code className='block break-all'>
+                              {v.billing_expr}
+                            </code>
+                          </p>
+                        ))}
+                    </details>
+                  )}
+              </div>
+            ))}
+          {query.error && (
+            <div role='alert'>
+              {getServerErrorMessage(query.error)}{' '}
+              <Button
+                type='button'
+                variant='outline'
+                onClick={() => void query.refetch()}
+              >
+                {t('Retry')}
+              </Button>
+            </div>
+          )}
+          {issuance.error && (
+            <p role='alert'>{getServerErrorMessage(issuance.error)}</p>
+          )}
+        </SideDrawerSection>
+        <CompanyKeyQuota
+          value={quota}
+          onChange={setQuota}
+          disabled={issuance.isPending}
+        />
+      </form>
+      <SheetFooter className={sideDrawerFooterClassName()}>
+        <Button type='button' variant='outline' onClick={onClose}>
+          {t('Close')}
+        </Button>
+        <Button
+          form='company-key-issue-form'
+          type='submit'
+          disabled={
+            !valid || !name.trim() || issuance.isPending || query.isError
+          }
+        >
+          {t('Save changes')}
+        </Button>
+      </SheetFooter>
+    </>
   )
 }

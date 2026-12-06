@@ -39,6 +39,15 @@ export function ApiKeyQuotaCell(props: ApiKeyQuotaCellProps) {
   useSystemConfigStore((state) => state.config.currency)
   const { meta: currency } = getCurrencyDisplay()
   const quotaUnit = currency.kind === 'tokens' ? t('Tokens') : currency.symbol
+  if (props.apiKey.owned === false) {
+    return (
+      <span>
+        {props.apiKey.unlimited_quota
+          ? t('Unlimited')
+          : formatQuotaWithCurrency(props.apiKey.remain_quota)}
+      </span>
+    )
+  }
   const used = props.apiKey.used_quota
   const remaining = props.apiKey.remain_quota
   const total = used + remaining

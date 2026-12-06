@@ -123,6 +123,27 @@ export function restrictCompanyAccess(): void {
   })
 }
 
+// A successful self read carries the same authoritative company capabilities
+// as login and refresh. Publishing a changed scope also invalidates old requests.
+export function applyCompanySelf(profile: unknown): boolean {
+  const { auth } = useAuthStore.getState()
+  if (!auth.user || !auth.session || !isCompanyUser(auth.user)) return true
+  if (
+    !isAuthUser(profile) ||
+    profile.id !== auth.user.id ||
+    !Array.isArray(profile.permissions?.company_access)
+  ) {
+    restrictCompanyAccess()
+    return false
+  }
+  const sid = auth.session.sid
+  if (companyAccessSignature(sid, profile) !== companyAccessSignature(sid, auth.user)) {
+    authEpoch++
+    auth.setUser(profile)
+  }
+  return true
+}
+
 // Concurrent denials share a single profile lookup for the current scope.
 let companyScopeLookup: { epoch: number; result: Promise<void> } | undefined
 export function syncCompanyAccess(
@@ -134,19 +155,11 @@ export function syncCompanyAccess(
     return Promise.resolve()
   }
   if (companyScopeLookup?.epoch === epoch) return companyScopeLookup.result
-  const userId = auth.user.id
   const result = readSelf()
     .then(({ data }) => {
       if (epoch !== accessEpoch) return
-      if (
-        isRecord(data) &&
-        data.success === true &&
-        isAuthUser(data.data) &&
-        data.data.id === userId &&
-        Array.isArray(data.data.permissions?.company_access)
-      ) {
-        authEpoch++
-        useAuthStore.getState().auth.setUser(data.data)
+      if (isRecord(data) && data.success === true) {
+        applyCompanySelf(data.data)
       } else {
         restrictCompanyAccess()
       }

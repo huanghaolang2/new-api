@@ -74,6 +74,10 @@ export function ApiKeyCell({ apiKey }: { apiKey: ApiKey }) {
     if (ok) markKeyCopied(apiKey.id)
   }, [resolvedFullKey, resolveRealKey, apiKey.id, markKeyCopied])
 
+  if (apiKey.owned === false) {
+    return <span className='text-muted-foreground'>#{apiKey.id}</span>
+  }
+
   let copyIcon = <Copy className='size-3.5' />
   let copyTooltip = t('Copy API key')
   if (isLoading) {

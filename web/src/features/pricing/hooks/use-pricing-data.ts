@@ -20,19 +20,40 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 
 import { useStatus } from '@/hooks/use-status'
+import { isCompanyUser } from '@/lib/company-access'
+import {
+  getModuleAccessFromStatus,
+  moduleAccessForUser,
+} from '@/lib/nav-modules'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { getPricing } from '../api'
 
 export function usePricingData(enabled = true) {
-  const { status } = useStatus()
+  const { status, accessReady } = useStatus()
 
-  const { data, isLoading, error, refetch } = useQuery({
+  const user = useAuthStore((s) => s.auth.user)
+  const allowed =
+    !isCompanyUser(user) ||
+    moduleAccessForUser(
+      getModuleAccessFromStatus(status, 'pricing'),
+      user,
+      accessReady
+    ).enabled
+  const {
+    data: cachedData,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['pricing'],
     queryFn: async () => requireServerSuccess(await getPricing()),
     staleTime: 5 * 60 * 1000,
-    enabled,
+    enabled: enabled && allowed,
   })
+
+  const data = allowed ? cachedData : undefined
 
   // Ensure rates never reach zero to prevent division errors
   const priceRate = useMemo(

@@ -1,6 +1,12 @@
+import { WalletCards } from 'lucide-react'
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import {
+  SideDrawerSection,
+  SideDrawerSectionHeader,
+  sideDrawerSwitchItemClassName,
+} from '@/components/drawer-layout'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
@@ -14,16 +20,13 @@ export function CompanyKeyQuota(props: {
   const { t } = useTranslation()
   const id = useId()
   return (
-    <div className='space-y-2'>
-      <div className='flex items-center gap-2'>
-        <Switch
-          id={id}
-          checked={props.value === null}
-          disabled={props.disabled}
-          onCheckedChange={(checked) => props.onChange(checked ? null : '')}
-        />
-        <Label htmlFor={id}>{t('Unlimited Quota')}</Label>
-      </div>
+    <SideDrawerSection>
+      <SideDrawerSectionHeader
+        title={t('Quota Settings')}
+        description={t('Set quota amount and limits')}
+        icon={<WalletCards className='size-4' />}
+        iconTone='success'
+      />
       {props.value !== null && (
         <>
           <Label htmlFor={`${id}-amount`}>
@@ -43,6 +46,20 @@ export function CompanyKeyQuota(props: {
           />
         </>
       )}
-    </div>
+      <div className={sideDrawerSwitchItemClassName()}>
+        <div className='flex flex-col gap-0.5'>
+          <Label htmlFor={id}>{t('Unlimited Quota')}</Label>
+          <span className='text-muted-foreground text-xs'>
+            {t('Enable unlimited quota for this API key')}
+          </span>
+        </div>
+        <Switch
+          id={id}
+          checked={props.value === null}
+          disabled={props.disabled}
+          onCheckedChange={(checked) => props.onChange(checked ? null : '')}
+        />
+      </div>
+    </SideDrawerSection>
   )
 }

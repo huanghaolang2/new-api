@@ -41,6 +41,17 @@ export async function getApiKeys(
   return res.data
 }
 
+export async function getCompanyConsoleKeys(
+  params: SearchApiKeysParams,
+  signal: AbortSignal
+): Promise<GetApiKeysResponse> {
+  const res = await api.get('/api/company/key-issues', {
+    params: { ...params, view: 'console' },
+    signal,
+  })
+  return res.data
+}
+
 // Search API keys by keyword or token (with pagination)
 export async function searchApiKeys(
   params: SearchApiKeysParams

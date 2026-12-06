@@ -292,6 +292,47 @@ func ListCompanyKeyPolicies(c *gin.Context) {
 		companyIssueError(c, model.ErrCompanyIssueInput)
 		return
 	}
+	if c.Query("view") == "console" {
+		rows, total, err := model.ListCompanyConsoleKeys(c.Request.Context(), actor.ProviderID, c.GetInt("id"), c.Query("keyword"), c.Query("token"), page.GetStartIdx(), page.PageSize)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		type consoleItem struct {
+			*tokenResponse
+			RecipientName string `json:"recipient_name"`
+			Managed       bool   `json:"company_managed"`
+			Owned         bool   `json:"owned"`
+		}
+		items := make([]consoleItem, 0, len(rows))
+		for _, row := range rows {
+			owned := row.OwnToken != nil
+			token := row.OwnToken
+			if !owned {
+				token = &model.Token{
+					Id: row.TokenID, UserId: row.OwnerID, Name: row.Name, Status: row.Status,
+					ModelLimitsEnabled: true, ModelLimits: row.ModelLimits,
+					UnlimitedQuota: row.UnlimitedQuota, RemainQuota: row.RemainQuota,
+				}
+			}
+			name := row.RecipientName
+			if name == "" {
+				if owned {
+					name = actor.Name
+				} else {
+					name = "#" + strconv.Itoa(row.OwnerID)
+				}
+			}
+			items = append(items, consoleItem{
+				tokenResponse: buildMaskedTokenResponse(token), RecipientName: name,
+				Managed: row.Editable, Owned: owned,
+			})
+		}
+		page.SetItems(items)
+		page.SetTotal(int(total))
+		common.ApiSuccess(c, page)
+		return
+	}
 	rows, total, err := model.ListCompanyKeyPolicies(c.Request.Context(), actor.ProviderID, page.GetStartIdx(), page.PageSize)
 	if err != nil {
 		companyIssueError(c, err)

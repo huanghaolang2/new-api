@@ -84,6 +84,7 @@ import type {
   FlowOverflowMode,
   FlowRole,
 } from '@/features/dashboard/types'
+import { dashboardRole } from '@/lib/admin-permissions'
 import { formatQuota } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -259,9 +260,9 @@ export function FlowCharts(props: FlowChartsProps) {
   const { resolvedTheme, themeReady } = useChartTheme()
   const textColor = useThemeColor('--foreground')
   const chartInstanceRef = useRef<IVChart | null>(null)
-  const user = useAuthStore((state) => state.auth.user)
-  const isRoot = Boolean(user?.role && user.role >= ROLE.SUPER_ADMIN)
-  const isAdmin = Boolean(user?.role && user.role >= ROLE.ADMIN)
+  const role = useAuthStore((state) => dashboardRole(state.auth.user))
+  const isRoot = role >= ROLE.SUPER_ADMIN
+  const isAdmin = role >= ROLE.ADMIN
   let flowRole: FlowRole = 'user'
   if (isRoot) {
     flowRole = 'root'

@@ -102,6 +102,7 @@
     "{{name}} failed: {{error}}": "{{name}} failed: {{error}}",
     "{{name}} stops processing requests, including on channels that added it.": "{{name}} stops processing requests, including on channels that added it.",
     "{{name}}: {{reason}}": "{{name}}: {{reason}}",
+    "{{on}} of {{total}} on": "{{on}} of {{total}} on",
     "{{operation}} (ID: {{id}})": "{{operation}} (ID: {{id}})",
     "{{percent}}% OFF": "{{percent}}% OFF",
     "{{percent}}% used": "{{percent}}% used",
@@ -1412,6 +1413,8 @@
     "Community plugins": "Community plugins",
     "Community plugins are published and maintained by their authors. Check the source before you install.": "Community plugins are published and maintained by their authors. Check the source before you install.",
     "Compact": "Compact",
+    "Company administrator": "Company administrator",
+    "Company employee": "Company employee",
     "Company sign-in": "Company sign-in",
     "Compare each vendor's token share across the past few weeks": "Compare each vendor's token share across the past few weeks",
     "Compare each vendor's token share across the past year": "Compare each vendor's token share across the past year",
@@ -5033,6 +5036,7 @@
     "Plugin login failed: {{error}}": "Plugin login failed: {{error}}",
     "Plugin metadata": "Plugin metadata",
     "Plugin metadata contains an unknown field \"{{field}}\". If this plugin was downloaded from the official marketplace, it may require a newer version of new-api. Try updating new-api and installing the plugin again.": "Plugin metadata contains an unknown field \"{{field}}\". If this plugin was downloaded from the official marketplace, it may require a newer version of new-api. Try updating new-api and installing the plugin again.",
+    "Plugin routes": "Plugin routes",
     "Plugin sandbox": "Plugin sandbox",
     "Plugin saved, activation required": "Plugin saved, activation required",
     "Plugin setting updated": "Plugin setting updated",
@@ -7827,8 +7831,6 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom",
-    "Plugin routes": "Plugin routes",
-    "{{on}} of {{total}} on": "{{on}} of {{total}} on"
+    "Zoom": "Zoom"
   }
 }

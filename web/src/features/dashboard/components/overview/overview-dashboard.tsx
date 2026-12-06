@@ -41,6 +41,8 @@ import { useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { Dialog } from '@/components/dialog'
+import { ErrorState } from '@/components/error-state'
 import { SectionPageLayout } from '@/components/layout'
 import {
   CardStaggerContainer,
@@ -51,7 +53,7 @@ import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { fetchTokenKey, getApiKeys } from '@/features/keys/api'
 import type { ApiKey } from '@/features/keys/types'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
-import { canOpenCompanyPage } from '@/lib/admin-permissions'
+import { canOpenCompanyPage, dashboardRole } from '@/lib/admin-permissions'
 import { getUserModels } from '@/lib/api'
 import {
   CompanyAccess,
@@ -489,7 +491,7 @@ export function OverviewDashboard() {
   const requestCount = Number(user?.request_count ?? 0)
   const remainQuota = Number(user?.quota ?? 0)
   const usedQuota = Number(user?.used_quota ?? 0)
-  const isAdmin = Boolean(user?.role && user.role >= ROLE.ADMIN)
+  const isAdmin = dashboardRole(user) >= ROLE.ADMIN
 
   const apiKeysQuery = useQuery({
     queryKey: ['dashboard', 'overview', 'api-keys'],
@@ -501,9 +503,10 @@ export function OverviewDashboard() {
     staleTime: 60 * 1000,
   })
 
+  const [modelsOpen, setModelsOpen] = useState(false)
   const modelsQuery = useQuery({
-    queryKey: ['dashboard', 'overview', 'user-models'],
-    enabled: !company,
+    queryKey: ['dashboard', 'overview', 'user-models', user?.id, user?.group],
+    enabled: !company || (personal && modelsOpen),
     queryFn: async () => {
       const result = requireServerSuccess(await getUserModels())
       return result.success ? (result.data ?? []) : []
@@ -809,6 +812,45 @@ export function OverviewDashboard() {
               {visibleQuickActions.map((action) => (
                 <CompactQuickAction key={action.to} action={action} />
               ))}
+              {personal && (
+                <Dialog
+                  open={modelsOpen}
+                  onOpenChange={setModelsOpen}
+                  title={t('Available Models')}
+                  trigger={
+                    <Button
+                      size='sm'
+                      variant='outline'
+                      className='bg-background/70 h-8 min-w-24 gap-1.5 px-2.5'
+                    >
+                      <BookOpen data-icon='inline-start' />
+                      {t('Available Models')}
+                    </Button>
+                  }
+                >
+                  {modelsQuery.isLoading && (
+                    <p role='status'>{t('Loading...')}</p>
+                  )}
+                  {modelsQuery.isError && (
+                    <ErrorState
+                      title={t('Failed to load models')}
+                      onRetry={() => void modelsQuery.refetch()}
+                    />
+                  )}
+                  {modelsQuery.data &&
+                    (modelsQuery.data.length ? (
+                      <ul className='divide-y'>
+                        {modelsQuery.data.map((model) => (
+                          <li className='py-2 font-mono text-sm' key={model}>
+                            {model}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p>{t('No models available')}</p>
+                    ))}
+                </Dialog>
+              )}
             </div>
           )}
           {personal && <SummaryCards />}

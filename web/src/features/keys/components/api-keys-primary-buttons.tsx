@@ -43,8 +43,6 @@ import { CompanyAccess, hasCompanyAccess } from '@/lib/company-access'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { useApiKeys } from './api-keys-provider'
-import { CompanyKeyIssue } from './company-key-issue'
-import { CompanyKeyManager } from './company-key-manager'
 
 export function ApiKeysPrimaryButtons() {
   const company = useIsCompanyUser()
@@ -119,16 +117,7 @@ export function ApiKeysPrimaryButtons() {
           )}
         </PopoverContent>
       </Popover>
-      {user && hasCompanyAccess(user, CompanyAccess.KeyIssue) && (
-        <>
-          <CompanyKeyManager actorId={user.id} />
-          <CompanyKeyIssue
-            actorId={user.id}
-            recipient={{ id: 'self', name: user.display_name || user.username }}
-          />
-        </>
-      )}
-      {!company && (
+      {(!company || hasCompanyAccess(user, CompanyAccess.KeyIssue)) && (
         <Button size='sm' onClick={() => setOpen('create')}>
           <Plus className='h-4 w-4' />
           {t('Create API Key')}

@@ -56,10 +56,11 @@ import {
 import { apiKeySchema, type ApiKey } from '../../types'
 import { ApiKeyQuotaCell } from '../api-key-quota-cell'
 import { useApiKeysColumns } from '../api-keys-columns'
+import { ApiKeysDialogs } from '../api-keys-dialogs'
+import { ApiKeysMutateDrawer } from '../api-keys-mutate-drawer'
+import { ApiKeysPrimaryButtons } from '../api-keys-primary-buttons'
 import { ApiKeysProvider } from '../api-keys-provider'
 import { ApiKeysTable } from '../api-keys-table'
-import { CompanyKeyIssue } from '../company-key-issue'
-import { CompanyKeyManager } from '../company-key-manager'
 
 const now = 1_700_000_000_000
 const key = apiKeySchema.parse({
@@ -148,6 +149,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  useAuthStore.getState().auth.reset()
   toast.dismiss()
   localStorage.clear()
   clients.splice(0).forEach((client) => client.clear())
@@ -311,7 +313,7 @@ function KeysPage() {
 async function renderKeysPage(status = 1, overrides: Partial<ApiKey> = {}) {
   let currentKey = { ...key, status, ...overrides }
   vi.mocked(api.get).mockImplementation(async (url) => {
-    if (url.startsWith('/api/token/')) {
+    if (url.startsWith('/api/token/') || url === '/api/company/key-issues') {
       return {
         data: { success: true, data: { items: [currentKey], total: 1 } },
       }
@@ -559,6 +561,38 @@ it('keeps copying an owned company key available without status or edit actions'
   }
 })
 
+function grantIssuance(id: number, username: string) {
+  useAuthStore.getState().auth.setUser({
+    id,
+    username,
+    role: 1,
+    permissions: {
+      company_access: [CompanyAccess.PersonalRead, CompanyAccess.KeyIssue],
+    },
+  })
+}
+
+it('only exposes editing on another employee’s managed key, never reveal, copy or bulk selection', async () => {
+  grantIssuance(77, 'Issuer')
+  await renderKeysPage(1, {
+    owned: false,
+    company_managed: true,
+    recipient_name: 'Employee B',
+  })
+  expect(screen.getByRole('columnheader', { name: 'Recipient' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Edit' })).toBeVisible()
+  expect(screen.getByRole('checkbox', { name: 'Select row' })).toHaveAttribute(
+    'aria-disabled',
+    'true'
+  )
+  expect(
+    screen.queryByRole('button', { name: 'Open menu' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Copy API key' })
+  ).not.toBeInTheDocument()
+})
+
 it('retries an employee issuance with the same operation ID and displays only the receipt', async () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -604,20 +638,21 @@ it('retries an employee issuance with the same operation ID and displays only th
       },
     })
   const user = userEvent.setup()
+  grantIssuance(78, 'Admin')
   render(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
-        <CompanyKeyIssue
-          actorId={78}
-          recipient={{ id: '123', name: 'Employee A' }}
-        />
+        <ApiKeysProvider>
+          <ApiKeysPrimaryButtons />
+          <ApiKeysDialogs />
+        </ApiKeysProvider>
       </QueryClientProvider>
     </I18nextProvider>
   )
-  await user.click(screen.getByRole('button', { name: 'Issue API key' }))
+  await user.click(screen.getByRole('button', { name: 'Create API Key' }))
   const form = within(await screen.findByRole('dialog'))
   await user.type(form.getByLabelText('Name'), 'work')
-  expect(form.getByRole('button', { name: 'Issue API key' })).toBeDisabled()
+  expect(form.getByRole('button', { name: 'Save changes' })).toBeDisabled()
   await user.click(form.getByRole('combobox'))
   await user.click(await screen.findByRole('option', { name: 'model-a' }))
   await user.keyboard('{Escape}')
@@ -625,17 +660,19 @@ it('retries an employee issuance with the same operation ID and displays only th
   expect(
     form.getByText('len < 100 ? tier("short", p * 2) : tier("long", p * 3)')
   ).toBeVisible()
-  await user.click(form.getByRole('button', { name: 'Issue API key' }))
+  await user.click(form.getByRole('button', { name: 'Save changes' }))
   await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
-  await user.click(form.getByRole('button', { name: 'Issue API key' }))
+  await user.click(form.getByRole('button', { name: 'Save changes' }))
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
   expect(post.mock.calls[0]).toEqual(post.mock.calls[1])
   expect(post.mock.calls[0][1]).toEqual({
-    recipient_id: '123',
+    recipient_id: 'self',
     name: 'work',
     models: ['model-a'],
   })
-  expect(await form.findByText(/work · #10/)).toBeVisible()
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  )
 })
 
 it('selects the second identically named employee across pages and revalidates that selection on issue', async () => {
@@ -696,17 +733,18 @@ it('selects the second identically named employee across pages and revalidates t
       },
     }
   })
+  grantIssuance(78, 'Admin')
   render(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
-        <CompanyKeyIssue
-          actorId={42}
-          recipient={{ id: 'self', name: 'Admin' }}
-        />
+        <ApiKeysProvider>
+          <ApiKeysPrimaryButtons />
+          <ApiKeysDialogs />
+        </ApiKeysProvider>
       </QueryClientProvider>
     </I18nextProvider>
   )
-  await user.click(screen.getByRole('button', { name: 'Issue API key' }))
+  await user.click(screen.getByRole('button', { name: 'Create API Key' }))
   const dialog = within(await screen.findByRole('dialog'))
   await user.click(dialog.getByRole('button', { name: 'Change' }))
   await user.type(dialog.getByLabelText('Recipient'), '小明')
@@ -729,8 +767,10 @@ it('selects the second identically named employee across pages and revalidates t
   await user.click(dialog.getByRole('combobox'))
   await user.click(await screen.findByRole('option', { name: 'test-model' }))
   await user.keyboard('{Escape}')
-  await user.click(dialog.getByRole('button', { name: 'Issue API key' }))
-  expect(await dialog.findByText(/project · #92/)).toBeVisible()
+  await user.click(dialog.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  )
   expect(post).toHaveBeenCalledWith(
     '/api/company/key-issues',
     {
@@ -771,19 +811,23 @@ it('edits another employee’s issued key without copying its secret or changing
     .spyOn(api, 'patch')
     .mockResolvedValue({ data: { success: true } })
   const user = userEvent.setup()
+  const onOpenChange = vi.fn()
+  grantIssuance(77, 'Admin')
   render(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
-        <CompanyKeyManager actorId={77} />
+        <ApiKeysProvider>
+          <ApiKeysMutateDrawer
+            open
+            currentRow={{ ...key, id: 42, owned: false, company_managed: true }}
+            onOpenChange={onOpenChange}
+          />
+        </ApiKeysProvider>
       </QueryClientProvider>
     </I18nextProvider>
   )
-  await user.click(
-    screen.getByRole('button', { name: 'Manage issued API keys' })
-  )
   const d = within(await screen.findByRole('dialog'))
-  expect(await d.findByText('Employee B')).toBeVisible()
-  await user.click(d.getByRole('button', { name: 'Edit' }))
+  expect(await d.findByText(/Employee B.*analytics/)).toBeVisible()
   await user.click(await d.findByRole('switch', { name: 'Unlimited Quota' }))
   await user.type(d.getByRole('spinbutton'), '1')
   await user.click(d.getByRole('combobox'))
@@ -797,5 +841,5 @@ it('edits another employee’s issued key without copying its secret or changing
       models: ['A', 'B'],
     })
   )
-  expect(await d.findByRole('button', { name: 'Edit' })).toBeVisible()
+  expect(onOpenChange).toHaveBeenCalledWith(false)
 })

@@ -42,10 +42,12 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { useIsCompanyUser } from '@/lib/admin-permissions'
+import { CompanyAccess, hasCompanyAccess } from '@/lib/company-access'
 import { createServerError } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
-import { getApiKeys, searchApiKeys } from '../api'
+import { getApiKeys, getCompanyConsoleKeys, searchApiKeys } from '../api'
 import {
   API_KEY_STATUS,
   API_KEY_STATUS_OPTIONS,
@@ -161,6 +163,11 @@ function ApiKeysMobileList({
                 <div className='text-sm leading-5 font-semibold break-words'>
                   {apiKey.name}
                 </div>
+                {apiKey.recipient_name && (
+                  <span className='text-muted-foreground'>
+                    {t('Recipient')} · {apiKey.recipient_name}
+                  </span>
+                )}
               </div>
               {statusConfig && (
                 <StatusBadge
@@ -181,7 +188,8 @@ function ApiKeysMobileList({
 
             <div className='min-w-0 space-y-3 py-1'>
               <div className='min-w-0'>
-                {groupCell &&
+                {apiKey.owned !== false &&
+                  groupCell &&
                   flexRender(
                     groupCell.column.columnDef.cell,
                     groupCell.getContext()
@@ -192,26 +200,30 @@ function ApiKeysMobileList({
 
             <div className='flex flex-wrap items-center gap-x-5 gap-y-1'>
               <ModelLimitsCell apiKey={apiKey} detailsTrigger='click' />
-              <IpRestrictionsCell apiKey={apiKey} detailsTrigger='click' />
+              {apiKey.owned !== false && (
+                <IpRestrictionsCell apiKey={apiKey} detailsTrigger='click' />
+              )}
             </div>
 
-            <div className='grid grid-cols-3 items-start gap-3 border-t pt-2'>
-              <div className='col-span-2 min-w-0'>
-                <ApiKeyActivityCell
-                  apiKey={apiKey}
-                  now={now}
-                  layout='columns'
-                />
+            {apiKey.owned !== false && (
+              <div className='grid grid-cols-3 items-start gap-3 border-t pt-2'>
+                <div className='col-span-2 min-w-0'>
+                  <ApiKeyActivityCell
+                    apiKey={apiKey}
+                    now={now}
+                    layout='columns'
+                  />
+                </div>
+                <div className='min-w-0 space-y-1 [&_[data-slot=status-badge]]:text-xs [&_[data-slot=status-badge]]:font-normal'>
+                  <div className='text-muted-foreground'>{t('Expires')}</div>
+                  {expiryCell &&
+                    flexRender(
+                      expiryCell.column.columnDef.cell,
+                      expiryCell.getContext()
+                    )}
+                </div>
               </div>
-              <div className='min-w-0 space-y-1 [&_[data-slot=status-badge]]:text-xs [&_[data-slot=status-badge]]:font-normal'>
-                <div className='text-muted-foreground'>{t('Expires')}</div>
-                {expiryCell &&
-                  flexRender(
-                    expiryCell.column.columnDef.cell,
-                    expiryCell.getContext()
-                  )}
-              </div>
-            </div>
+            )}
           </div>
         )
       })}
@@ -224,7 +236,13 @@ export function ApiKeysTable() {
   const { t } = useTranslation()
   const { refreshTrigger } = useApiKeys()
   const [now, setNow] = useState(() => Date.now())
-  const columns = useApiKeysColumns(now)
+  const user = useAuthStore((s) => s.auth.user)
+  const manage = hasCompanyAccess(user, CompanyAccess.KeyIssue)
+  const columns = useApiKeysColumns(
+    now,
+    manage,
+    user?.display_name || user?.username
+  )
 
   useEffect(() => {
     const intervalId = window.setInterval(() => {
@@ -269,13 +287,33 @@ export function ApiKeysTable() {
   const { data, isLoading, isFetching } = useQuery({
     queryKey: [
       'keys',
+      user?.id,
+      manage,
       pagination.pageIndex + 1,
       pagination.pageSize,
       globalFilter,
       tokenFilter,
       refreshTrigger,
     ],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
+      if (manage) {
+        const response = await getCompanyConsoleKeys(
+          {
+            keyword: globalFilter,
+            token: tokenFilter,
+            p: pagination.pageIndex + 1,
+            size: pagination.pageSize,
+          },
+          signal
+        )
+        if (!response.success) {
+          throw createServerError(response, t(ERROR_MESSAGES.LOAD_FAILED))
+        }
+        return {
+          items: response.data?.items ?? [],
+          total: response.data?.total ?? 0,
+        }
+      }
       const result = shouldSearch
         ? await searchApiKeys({
             keyword: globalFilter,
@@ -312,7 +350,8 @@ export function ApiKeysTable() {
   const { table } = useDataTable({
     data: apiKeys,
     columns,
-    enableRowSelection: true,
+    getRowId: (key) => String(key.id),
+    enableRowSelection: (row) => row.original.owned !== false,
     columnFilters,
     columnVisibilityStorageKey: API_KEYS_COLUMN_VISIBILITY_STORAGE_KEY,
     globalFilter,

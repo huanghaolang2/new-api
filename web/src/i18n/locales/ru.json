@@ -102,6 +102,7 @@
     "{{name}} failed: {{error}}": "Сбой {{name}}: {{error}}",
     "{{name}} stops processing requests, including on channels that added it.": "{{name}} перестанет обрабатывать запросы, в том числе на каналах, которые его добавили.",
     "{{name}}: {{reason}}": "{{name}}: {{reason}}",
+    "{{on}} of {{total}} on": "Включено {{on}} из {{total}}",
     "{{operation}} (ID: {{id}})": "{{operation}} (ID: {{id}})",
     "{{percent}}% OFF": "Скидка {{percent}}%",
     "{{percent}}% used": "Использовано {{percent}}%",
@@ -1412,6 +1413,8 @@
     "Community plugins": "Плагины сообщества",
     "Community plugins are published and maintained by their authors. Check the source before you install.": "Плагины сообщества публикуют и поддерживают их авторы. Перед установкой посмотрите исходный код.",
     "Compact": "Компактная",
+    "Company administrator": "Администратор компании",
+    "Company employee": "Сотрудник компании",
     "Company sign-in": "Корпоративный вход",
     "Compare each vendor's token share across the past few weeks": "Сравните долю токенов каждого поставщика за последние несколько недель",
     "Compare each vendor's token share across the past year": "Сравните долю токенов каждого поставщика за последний год",
@@ -5033,6 +5036,7 @@
     "Plugin login failed: {{error}}": "Не удалось войти через плагин: {{error}}",
     "Plugin metadata": "Метаданные плагина",
     "Plugin metadata contains an unknown field \"{{field}}\". If this plugin was downloaded from the official marketplace, it may require a newer version of new-api. Try updating new-api and installing the plugin again.": "Метаданные плагина содержат неизвестное поле «{{field}}». Если плагин загружен из официального маркетплейса, ему может требоваться более новая версия new-api. Обновите new-api и установите плагин заново.",
+    "Plugin routes": "Маршруты плагина",
     "Plugin sandbox": "Песочница плагина",
     "Plugin saved, activation required": "Плагин сохранён, требуется активация",
     "Plugin setting updated": "Настройка плагинов обновлена",
@@ -7827,8 +7831,6 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom",
-    "Plugin routes": "Маршруты плагина",
-    "{{on}} of {{total}} on": "Включено {{on}} из {{total}}"
+    "Zoom": "Zoom"
   }
 }

@@ -20,7 +20,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   act,
   cleanup,
-  render,
+  render as renderComponent,
   screen,
   waitFor,
   within,
@@ -32,7 +32,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { OAUTH_POPUP_CALLBACK_MESSAGE } from '@/features/auth/constants'
 import type { UserProfile } from '@/features/profile/types'
 import { api } from '@/lib/api'
+import { CompanyAccess } from '@/lib/company-access'
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { AccountBindings } from '../components/account-bindings'
 import { PasskeyCard } from '../components/passkey-card'
@@ -55,6 +57,12 @@ const credential = {
     userHandle: null,
   },
   getClientExtensionResults: () => ({}),
+}
+
+function render(component: React.ReactElement) {
+  return renderComponent(
+    <QueryClientProvider client={client}>{component}</QueryClientProvider>
+  )
 }
 
 let client: QueryClient
@@ -87,6 +95,40 @@ afterEach(() => {
   if (credentialsDescriptor) {
     Object.defineProperty(navigator, 'credentials', credentialsDescriptor)
   } else Reflect.deleteProperty(navigator, 'credentials')
+})
+
+it('shows a reason instead of starting enrollment when company login is the only credential', async () => {
+  const reason = 'No linked OAuth provider is available.'
+  useAuthStore.getState().auth.setUser({
+    id: 5,
+    username: 'employee',
+    role: 1,
+    permissions: { company_access: [CompanyAccess.PersonalRead] },
+  })
+  try {
+    vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+      data: {
+        success: true,
+        data:
+          url === '/api/verify/methods'
+            ? {
+                scope: '2fa.setup',
+                methods: [{ method: 'oauth', available: false, reason }],
+                oauth_providers: [],
+                password_encryption_enabled: false,
+              }
+            : { enabled: false, locked: false },
+      },
+    }))
+    const post = vi.spyOn(api, 'post')
+    render(<TwoFACard loading={false} />)
+    expect(await screen.findByText(reason)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Enable' })).toBeDisabled()
+    expect(post).not.toHaveBeenCalled()
+  } finally {
+    cleanup()
+    useAuthStore.getState().auth.reset()
+  }
 })
 
 it.each(['2fa', 'passkey'] as const)(

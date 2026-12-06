@@ -429,3 +429,37 @@ test('a denied company mutation synchronises the same session once without repla
     api.defaults.adapter = adapter
   }
 })
+
+test('a normal self read immediately applies a downgrade and rejects an older in-flight management response', async () => {
+  const employee = { ...bundle.user, permissions: { company_access: [CompanyAccess.PersonalRead] } }
+  useAuthStore.getState().auth.setBundle({
+    ...bundle, user: { ...employee, permissions: { company_access: [CompanyAccess.PersonalRead, CompanyAccess.KeyIssue] } },
+  })
+  const previousAdapter = api.defaults.adapter
+  let release!: () => void
+  let started!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  const dispatched = new Promise<void>((resolve) => { started = resolve })
+  api.defaults.adapter = async (config) => {
+    if (config.url !== '/api/user/self') {
+      started()
+      await pending
+    }
+    return { status: 200, statusText: 'OK', headers: {}, config, data: {
+      success: true, data: config.url === '/api/user/self' ? employee : { items: [] },
+    } }
+  }
+  try {
+    const list = api.get('/api/company/key-issues')
+    await dispatched
+    await api.get('/api/user/self')
+    expect(useAuthStore.getState().auth.user?.permissions?.company_access).toEqual([CompanyAccess.PersonalRead])
+    expect(useAuthStore.getState().auth.session?.sid).toBe(bundle.session.sid)
+    const rejected = expect(list).rejects.toBeInstanceOf(axios.CanceledError)
+    release()
+    await rejected
+  } finally {
+    release()
+    api.defaults.adapter = previousAdapter
+  }
+})

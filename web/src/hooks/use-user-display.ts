@@ -19,6 +19,11 @@ For commercial licensing, please contact support@quantumnous.com
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import {
+  CompanyAccess,
+  hasCompanyAccess,
+  isCompanyUser,
+} from '@/lib/company-access'
 import { getRoleLabel } from '@/lib/roles'
 import type { AuthUser } from '@/stores/auth-store'
 
@@ -63,7 +68,15 @@ export function useUserDisplay(user: AuthUser | null | undefined) {
       .slice(0, 2)
 
     // Get role label
-    const roleLabel = getRoleLabel(user.role)
+    let roleLabel = getRoleLabel(user.role)
+    if (isCompanyUser(user)) {
+      roleLabel = t('Company sign-in')
+      if (hasCompanyAccess(user, CompanyAccess.KeyIssue)) {
+        roleLabel = t('Company administrator')
+      } else if (hasCompanyAccess(user, CompanyAccess.PersonalRead)) {
+        roleLabel = t('Company employee')
+      }
+    }
 
     return {
       displayName,

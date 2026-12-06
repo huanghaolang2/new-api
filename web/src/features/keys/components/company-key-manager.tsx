@@ -1,25 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { KeyRound } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Dialog } from '@/components/dialog'
+import {
+  SideDrawerSection,
+  SideDrawerSectionHeader,
+  sideDrawerFormClassName,
+  sideDrawerFooterClassName,
+} from '@/components/drawer-layout'
 import { MultiSelect } from '@/components/multi-select'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import {
-  Table,
-  TableHeader,
-  TableHead,
-  TableRow,
-  TableBody,
-  TableCell,
-} from '@/components/ui/table'
+import { SheetFooter } from '@/components/ui/sheet'
 import { api } from '@/lib/api'
-import {
-  formatQuota,
-  parseQuotaFromDollars,
-  quotaUnitsToDollars,
-} from '@/lib/format'
+import { parseQuotaFromDollars, quotaUnitsToDollars } from '@/lib/format'
 import {
   requireServerSuccess,
   getServerErrorMessage,
@@ -42,159 +37,57 @@ type Detail = { policy: Policy; available_models: string[] }
 type Result<T> = { success: boolean; data: T }
 const base = '/api/company/key-issues'
 
-export function CompanyKeyManager({ actorId }: { actorId: number }) {
+export function CompanyKeyManager({
+  actorId,
+  keyId,
+  onClose,
+}: {
+  actorId: number
+  keyId: number
+  onClose: () => void
+}) {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={setOpen}
-      title={t('Manage issued API keys')}
-      trigger={
-        <Button variant='outline' size='sm'>
-          {t('Manage issued API keys')}
-        </Button>
-      }
-    >
-      {open && <ManagedKeys actorId={actorId} />}
-    </Dialog>
-  )
-}
-
-function ManagedKeys({ actorId }: { actorId: number }) {
-  const { t } = useTranslation()
-  const [page, setPage] = useState(1)
-  const [editing, setEditing] = useState<number | null>(null)
   const client = useQueryClient()
-  const list = useQuery({
-    queryKey: ['company-issued-keys', actorId, page],
-    queryFn: async ({ signal }) =>
-      requireServerSuccess(
-        (
-          await api.get<Result<{ items: Policy[]; total: number }>>(base, {
-            params: { p: page, size: 20 },
-            signal,
-          })
-        ).data
-      ).data,
-    enabled: editing === null,
-  })
   const current = useQuery({
-    queryKey: ['company-key-policy', actorId, editing],
+    queryKey: ['company-key-policy', actorId, keyId],
     queryFn: async ({ signal }) =>
       requireServerSuccess(
         (
-          await api.get<Result<Detail>>(`${base}/managed/${editing}`, {
+          await api.get<Result<Detail>>(`${base}/managed/${keyId}`, {
             signal,
           })
         ).data
       ).data,
-    enabled: editing !== null,
+
     staleTime: 0,
     refetchOnWindowFocus: false,
   })
-  if (editing !== null) {
-    if (current.isError) {
-      return (
-        <>
-          <p role='alert'>{getServerErrorMessage(current.error)}</p>
-          <Button onClick={() => setEditing(null)}>{t('Back')}</Button>
-        </>
-      )
-    }
-    if (!current.data || current.isFetching) {
-      return <p role='status'>{t('Loading...')}</p>
-    }
+
+  if (current.isError) {
     return (
-      <PolicyEditor
-        key={editing}
-        detail={current.data}
-        onBack={() => setEditing(null)}
-        onSaved={() => {
-          void client.invalidateQueries({ queryKey: ['keys'] })
-          void client.invalidateQueries({
-            queryKey: ['company-issued-keys', actorId],
-          })
-          client.removeQueries({
-            queryKey: ['company-key-policy', actorId, editing],
-            exact: true,
-          })
-          setEditing(null)
-        }}
-      />
+      <>
+        <p role='alert'>{getServerErrorMessage(current.error)}</p>
+        <Button onClick={onClose}>{t('Back')}</Button>
+      </>
     )
   }
-  if (list.isError) {
-    return (
-      <div role='alert'>
-        {getServerErrorMessage(list.error)}{' '}
-        <Button onClick={() => void list.refetch()}>{t('Retry')}</Button>
-      </div>
-    )
+  if (!current.data || current.isFetching) {
+    return <p role='status'>{t('Loading...')}</p>
   }
-  if (!list.data) return <p role='status'>{t('Loading...')}</p>
-  const { items, total } = list.data
   return (
-    <div className='space-y-3'>
-      {items.length === 0 ? (
-        <p>{t('No results found')}</p>
-      ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t('Name')}</TableHead>
-              <TableHead>{t('Recipient')}</TableHead>
-              <TableHead>{t('Quota')}</TableHead>
-              <TableHead>{t('Models')}</TableHead>
-              <TableHead>{t('Actions')}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {items.map((row) => (
-              <TableRow key={row.key_id}>
-                <TableCell>
-                  {row.name} · #{row.key_id}
-                </TableCell>
-                <TableCell>{row.recipient_name}</TableCell>
-                <TableCell>
-                  {row.unlimited_quota
-                    ? t('Unlimited')
-                    : formatQuota(row.remain_quota)}
-                </TableCell>
-                <TableCell
-                  className='max-w-48 truncate'
-                  title={row.model_limits}
-                >
-                  {row.model_limits}
-                </TableCell>
-                <TableCell>
-                  <Button
-                    variant='outline'
-                    size='sm'
-                    onClick={() => setEditing(row.key_id)}
-                  >
-                    {t('Edit')}
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
-      {(page > 1 || total > 20) && (
-        <div className='flex gap-2'>
-          <Button disabled={page === 1} onClick={() => setPage(page - 1)}>
-            {t('Previous page')}
-          </Button>
-          <Button
-            disabled={page * 20 >= total}
-            onClick={() => setPage(page + 1)}
-          >
-            {t('Next page')}
-          </Button>
-        </div>
-      )}
-    </div>
+    <PolicyEditor
+      key={keyId}
+      detail={current.data}
+      onBack={onClose}
+      onSaved={() => {
+        void client.invalidateQueries({ queryKey: ['keys'] })
+        client.removeQueries({
+          queryKey: ['company-key-policy', actorId, keyId],
+          exact: true,
+        })
+        onClose()
+      }}
+    />
   )
 }
 
@@ -244,45 +137,63 @@ function PolicyEditor({
     onSuccess: onSaved,
   })
   return (
-    <form
-      className='space-y-4'
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (valid && !save.isPending) save.mutate()
-      }}
-    >
-      <p>
-        {policy.recipient_name} · {policy.name} · #{policy.key_id}
-      </p>
-      <div>
-        <Label htmlFor='managed-key-models'>{t('Available Models')}</Label>
-        <MultiSelect
-          id='managed-key-models'
-          options={available.map((value) => ({ value, label: value }))}
-          selected={models}
-          onChange={setModels}
+    <>
+      <form
+        id='company-policy-form'
+        className={sideDrawerFormClassName('gap-5')}
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (valid && !save.isPending) save.mutate()
+        }}
+      >
+        <SideDrawerSection>
+          <SideDrawerSectionHeader
+            title={t('Basic Information')}
+            description={t('Set API key basic information')}
+            icon={<KeyRound className='size-4' />}
+            iconTone='info'
+          />
+          <p>
+            {policy.recipient_name} · {policy.name} · #{policy.key_id}
+          </p>
+          <div>
+            <Label htmlFor='managed-key-models'>{t('Available Models')}</Label>
+            <MultiSelect
+              id='managed-key-models'
+              options={available.map((value) => ({ value, label: value }))}
+              selected={models}
+              onChange={setModels}
+              disabled={save.isPending}
+            />
+          </div>
+
+          {save.isError && (
+            <p role='alert'>{getServerErrorMessage(save.error)}</p>
+          )}
+        </SideDrawerSection>
+        <CompanyKeyQuota
+          value={quota}
+          onChange={setQuota}
           disabled={save.isPending}
         />
-      </div>
-      <CompanyKeyQuota
-        value={quota}
-        onChange={setQuota}
-        disabled={save.isPending}
-      />
-      {save.isError && <p role='alert'>{getServerErrorMessage(save.error)}</p>}
-      <div className='flex gap-2'>
+      </form>
+      <SheetFooter className={sideDrawerFooterClassName()}>
         <Button
           type='button'
           variant='outline'
           disabled={save.isPending}
           onClick={onBack}
         >
-          {t('Back')}
+          {t('Close')}
         </Button>
-        <Button type='submit' disabled={!valid || save.isPending}>
+        <Button
+          type='submit'
+          form='company-policy-form'
+          disabled={!valid || save.isPending}
+        >
           {t('Save changes')}
         </Button>
-      </div>
-    </form>
+      </SheetFooter>
+    </>
   )
 }

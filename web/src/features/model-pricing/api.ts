@@ -29,6 +29,7 @@ import type {
   BillingUsageSchema,
   BillingUsageExample,
 } from '@/features/pricing/types'
+import { dashboardRole } from '@/lib/admin-permissions'
 import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
 import { createServerError } from '@/lib/server-error-message'
@@ -123,7 +124,9 @@ export async function previewModelPricing(request: {
 }
 
 export function useCanEditModelPricing() {
-  return useAuthStore((state) => state.auth.user?.role === ROLE.SUPER_ADMIN)
+  return useAuthStore(
+    (state) => dashboardRole(state.auth.user) === ROLE.SUPER_ADMIN
+  )
 }
 
 export async function getModelPricing(

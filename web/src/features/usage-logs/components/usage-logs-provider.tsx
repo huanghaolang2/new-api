@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { createContext, useContext, useState, type ReactNode } from 'react'
 
 /* eslint-disable react-refresh/only-export-components */
-import { isCompanyUser } from '@/lib/company-access'
+import { dashboardRole } from '@/lib/admin-permissions'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -103,9 +103,7 @@ export function useUsageLogsContext() {
  * mine" is treated exactly like a regular user for that view.
  */
 export function useLogsViewScope() {
-  const role = useAuthStore(({ auth }) =>
-    isCompanyUser(auth.user) ? ROLE.USER : (auth.user?.role ?? ROLE.GUEST)
-  )
+  const role = useAuthStore(({ auth }) => dashboardRole(auth.user))
   const { viewScope, setViewScope } = useUsageLogsContext()
   const canManageScope = role >= ROLE.ADMIN
   const viewAccess = resolveLogsViewAccess(role, viewScope)

@@ -21,6 +21,7 @@ import { t } from 'i18next'
 
 import {
   applyAuthRotation,
+  applyCompanySelf,
   dashboardAccessEpoch,
   syncCompanyAccess,
   clearAuthentication,
@@ -94,6 +95,16 @@ api.interceptors.response.use(
     if (
       response.config.dashboardEpoch !== undefined &&
       response.config.dashboardEpoch !== dashboardAccessEpoch()
+    ) {
+      throw new axios.CanceledError('Dashboard access changed')
+    }
+    if (
+      response.config.dashboardEpoch !== undefined &&
+      response.config.method === 'get' &&
+      response.config.url === '/api/user/self' &&
+      !response.config.skipCompanyAccessSync &&
+      response.data?.success === true &&
+      !applyCompanySelf(response.data.data)
     ) {
       throw new axios.CanceledError('Dashboard access changed')
     }

@@ -53,6 +53,8 @@ import { formatTimestampRelative } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
 
+import { useCompanySetupMethod } from '../hooks/use-company-setup-method'
+
 interface PasskeyCardProps {
   loading: boolean
 }
@@ -75,6 +77,10 @@ export function PasskeyCard({ loading: pageLoading }: PasskeyCardProps) {
     remove,
   } = usePasskeyManagement()
 
+  const setupMethod = useCompanySetupMethod(
+    'passkey.register',
+    !pageLoading && !loading && !enabled
+  )
   const verification = useSecureVerification()
 
   const handleRegister = useCallback(async () => {
@@ -204,11 +210,21 @@ export function PasskeyCard({ loading: pageLoading }: PasskeyCardProps) {
                 </div>
               </div>
 
+              {setupMethod.reason && (
+                <p role='status' className='text-muted-foreground text-sm'>
+                  {t(setupMethod.reason)}
+                </p>
+              )}
               {!enabled && (
                 <Button
                   className='w-full sm:w-auto xl:w-full 2xl:w-auto'
                   onClick={handleRegister}
-                  disabled={!supported || registering || verification.isActive}
+                  disabled={
+                    setupMethod.disabled ||
+                    !supported ||
+                    registering ||
+                    verification.isActive
+                  }
                 >
                   {registering && (
                     <Loader2 className='mr-2 h-4 w-4 animate-spin' />

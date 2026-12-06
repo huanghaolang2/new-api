@@ -721,6 +721,23 @@ func TestGenerateOAuthCodeBindsFlowToAuthenticatedSession(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, identity.UserID, flow.UserId)
 	assert.Equal(t, identity.SessionID, flow.SessionId)
+
+	// A previously authorized local binding flow cannot attach a second
+	// provider once the account is company-managed.
+	company := model.CustomOAuthProvider{Name: "Company", Enabled: true, Slug: common.CompanyProviderSlug, AuthStyle: common.AuthStyleCompanyPublicPKCE, ClientId: common.CompanyClientID, WellKnown: common.CompanyIssuer + "/.well-known/openid-configuration"}
+	require.NoError(t, model.DB.Create(&company).Error)
+	require.NoError(t, model.DB.Create(&model.UserOAuthBinding{UserId: identity.UserID, ProviderId: company.Id, ProviderUserId: "employee"}).Error)
+	response = securityEnrollmentRequest(http.MethodPost, "/api/oauth/state", `{"provider":"auth-flow-test","intent":"bind"}`, "", identity, GenerateOAuthCode)
+	assert.Equal(t, http.StatusForbidden, response.Code)
+	response = securityEnrollmentRequest(http.MethodGet, "/api/oauth/auth-flow-test?state="+result.Data.FlowToken+"&code=test", "", "", identity, func(c *gin.Context) {
+		c.Params = gin.Params{{Key: "provider", Value: "auth-flow-test"}}
+		HandleOAuth(c)
+	})
+	assert.Equal(t, http.StatusForbidden, response.Code)
+	var bindings int64
+	require.NoError(t, model.DB.Model(&model.UserOAuthBinding{}).Where("user_id = ?", identity.UserID).Count(&bindings).Error)
+	assert.EqualValues(t, 1, bindings)
+
 }
 
 func TestOAuthLoginConsumesFlowOnlyAfterProviderIdentity(t *testing.T) {

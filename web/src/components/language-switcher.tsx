@@ -32,6 +32,7 @@ import {
   normalizeInterfaceLanguage,
 } from '@/i18n/languages'
 import { api } from '@/lib/api'
+import { isCompanyUser } from '@/lib/company-access'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -42,7 +43,7 @@ export function LanguageSwitcher() {
   const handleChangeLanguage = useCallback(
     async (code: string) => {
       await i18n.changeLanguage(code)
-      if (user) {
+      if (user && !isCompanyUser(user)) {
         try {
           await api.put('/api/user/self', { language: code })
         } catch {

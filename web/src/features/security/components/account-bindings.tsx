@@ -69,6 +69,7 @@ import { WeChatBindDialog } from './dialogs/wechat-bind-dialog'
 // ============================================================================
 
 interface AccountBindingsProps {
+  company?: boolean
   profile: UserProfile | null
   onUpdate: () => void
 }
@@ -81,7 +82,11 @@ type PreparedOAuthBinding = AccountSecurityResult & {
   url: string
 }
 
-export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
+export function AccountBindings({
+  profile,
+  onUpdate,
+  company = false,
+}: AccountBindingsProps) {
   const { t } = useTranslation()
   const dialogs = useDialogs<DialogKey>()
   const { status, loading } = useStatus()
@@ -316,7 +321,7 @@ export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
       isEnabled: status?.linuxdo_oauth || false,
       onBind: () => void startOAuthBinding('linuxdo'),
     },
-  ].filter((binding) => binding.isEnabled)
+  ].filter((binding) => !company && binding.isEnabled)
 
   return (
     <>
@@ -379,6 +384,12 @@ export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
         {customProviders?.map((provider) => {
           const binding = customBindingsByProviderId.get(provider.id)
           const isBound = !!binding
+          if (
+            company &&
+            (!isBound || provider.login_mode !== OAuthLoginMode.Company)
+          ) {
+            return null
+          }
           return (
             <li
               key={provider.id}

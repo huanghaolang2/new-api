@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"math/big"
 	"net/http"
@@ -304,6 +305,64 @@ func TestCompanyLoginSession(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Exercise the existing browser credential across an upstream role change.
+func TestCompanySessionEmployeeDataAfterRevocation(t *testing.T) {
+	f, user := newCompanyLoginHTTP(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Token{}, &model.CompanyKeyIssue{}, &model.QuotaData{}))
+	require.NoError(t, model.LOG_DB.AutoMigrate(&model.Log{}))
+	f.GET("/api/token/", middleware.UserAuth(), GetAllTokens)
+	f.GET("/api/log/self", middleware.UserAuth(), GetUserLogs)
+	f.GET("/api/data/self", middleware.UserAuth(), GetUserQuotaDates)
+	f.GET("/api/data/flow/self", middleware.UserAuth(), GetUserFlowQuotaDates)
+	f.GET("/api/company/key-issues", middleware.UserAuth(), ListCompanyKeyPolicies)
+	f.PATCH("/api/company/key-issues/managed/:id", middleware.UserAuth(), UpdateCompanyKeyPolicy)
+
+	now := time.Now().Unix()
+	own := seedToken(t, model.DB, user.Id, "own key", "test-own-key")
+	recipient := model.User{Username: "recipient", DisplayName: user.DisplayName, Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AffCode: "recipient"}
+	require.NoError(t, model.DB.Create(&recipient).Error)
+	binding, err := model.CompanyBindingForUser(model.DB, user.Id)
+	require.NoError(t, err)
+	require.NotNil(t, binding)
+	require.NoError(t, model.DB.Create(&model.UserOAuthBinding{UserId: recipient.Id, ProviderId: binding.ProviderId, ProviderUserId: "recipient"}).Error)
+	other := seedToken(t, model.DB, recipient.Id, "other key", "test-other-key")
+	require.NoError(t, model.DB.Create(&model.CompanyKeyIssue{IssuerID: user.Id, OwnerID: recipient.Id, TokenID: other.Id, Subject: "recipient", Name: other.Name, OperationID: "test-issue"}).Error)
+	for _, key := range []*model.Token{own, other} {
+		require.NoError(t, model.LOG_DB.Create(&model.Log{UserId: key.UserId, TokenName: key.Name, CreatedAt: now, Type: model.LogTypeSystem}).Error)
+		require.NoError(t, model.DB.Create(&model.QuotaData{UserID: key.UserId, ModelName: key.Name, TokenID: key.Id, CreatedAt: now, UseGroup: "default", Count: 1}).Error)
+	}
+	state, cookie := f.start()
+	login := decodeAPIResponse(t, f.callback(state, "", cookie))
+	require.True(t, login.Success)
+	var bundle struct {
+		AccessToken string `json:"access_token"`
+	}
+	require.NoError(t, common.Unmarshal(login.Data, &bundle))
+	require.NotEmpty(t, bundle.AccessToken)
+	permitted := f.request("GET", "/api/company/key-issues?view=console", nil, bundle.AccessToken)
+	require.Equal(t, http.StatusOK, permitted.Code)
+	list := decodeAPIResponse(t, permitted)
+	require.True(t, list.Success)
+	require.Contains(t, string(list.Data), other.Name)
+
+	f.codes = []string{"platform_account"}
+	window := fmt.Sprintf("?start_timestamp=%d&end_timestamp=%d", now-60, now+1)
+	for _, path := range []string{"/api/token/", "/api/log/self" + window, "/api/data/self" + window, "/api/data/flow/self" + window} {
+		w := f.request("GET", path, nil, bundle.AccessToken)
+		require.Equal(t, http.StatusOK, w.Code, path)
+		res := decodeAPIResponse(t, w)
+		require.True(t, res.Success, path)
+		assert.Contains(t, string(res.Data), own.Name, path)
+		assert.NotContains(t, string(res.Data), other.Name, path)
+	}
+	update := f.request("PATCH", fmt.Sprintf("/api/company/key-issues/managed/%d", other.Id), map[string]int{"remain_quota": 0, "revision": 0}, bundle.AccessToken)
+	require.Equal(t, http.StatusForbidden, update.Code)
+	assert.Contains(t, update.Body.String(), string(common.CompanyAccessDenied))
+	saved, err := model.GetTokenByIds(other.Id, recipient.Id)
+	require.NoError(t, err)
+	assert.Equal(t, other.RemainQuota, saved.RemainQuota)
 }
 
 func TestCompanyOAuthRecovery(t *testing.T) {

@@ -245,7 +245,7 @@ it('shows personal usage and hides operational entries for company administrator
   useAuthStore.getState().auth.setUser({
     id: 24,
     username: 'operator',
-    role: 1,
+    role: 100,
     permissions: {
       company_access: [CompanyAccess.PersonalRead, CompanyAccess.KeyIssue],
     },
@@ -254,4 +254,14 @@ it('shows personal usage and hides operational entries for company administrator
   expect(screen.queryByText('Channels')).not.toBeInTheDocument()
   expect(screen.queryByText('Create API Key')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: /API Keys/i })).toBeVisible()
+  expect(api.get).not.toHaveBeenCalledWith('/api/user/models')
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Available Models' })
+  )
+  expect(await screen.findByText('gpt-4o-mini')).toBeVisible()
+  expect(
+    vi
+      .mocked(api.get)
+      .mock.calls.some(([url]) => url.startsWith('/api/data/perf-metrics'))
+  ).toBe(false)
 })

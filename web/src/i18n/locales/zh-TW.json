@@ -102,6 +102,7 @@
     "{{name}} failed: {{error}}": "{{name}} 執行失敗：{{error}}",
     "{{name}} stops processing requests, including on channels that added it.": "{{name}} 將停止處理請求，包括新增了它的渠道。",
     "{{name}}: {{reason}}": "{{name}}：{{reason}}",
+    "{{on}} of {{total}} on": "已開啟 {{on}}/{{total}}",
     "{{operation}} (ID: {{id}})": "{{operation}}（ID: {{id}}）",
     "{{percent}}% OFF": "優惠 {{percent}}%",
     "{{percent}}% used": "已用 {{percent}}%",
@@ -1412,6 +1413,8 @@
     "Community plugins": "社群外掛",
     "Community plugins are published and maintained by their authors. Check the source before you install.": "社群外掛由作者發布和維護，安裝前建議先查看原始碼。",
     "Compact": "緊湊",
+    "Company administrator": "公司管理員",
+    "Company employee": "公司員工",
     "Company sign-in": "公司統一登入",
     "Compare each vendor's token share across the past few weeks": "對比過去幾週各廠商的 Token 份額",
     "Compare each vendor's token share across the past year": "對比過去一年各廠商的 Token 份額",
@@ -5033,6 +5036,7 @@
     "Plugin login failed: {{error}}": "外掛登入失敗：{{error}}",
     "Plugin metadata": "外掛元数据",
     "Plugin metadata contains an unknown field \"{{field}}\". If this plugin was downloaded from the official marketplace, it may require a newer version of new-api. Try updating new-api and installing the plugin again.": "外掛中繼資料包含未知欄位「{{field}}」。如果外掛來自官方市集，可能需要較新版本的 new-api。請嘗試更新 new-api 後重新安裝外掛。",
+    "Plugin routes": "外掛路由",
     "Plugin sandbox": "外掛沙盒",
     "Plugin saved, activation required": "外掛已儲存，待啟用",
     "Plugin setting updated": "外掛設定已更新",
@@ -7827,8 +7831,6 @@
     "Zhipu": "智譜",
     "Zhipu GLM": "智譜GLM",
     "Zhipu V4": "智譜 V4",
-    "Zoom": "縮放",
-    "Plugin routes": "外掛路由",
-    "{{on}} of {{total}} on": "已開啟 {{on}}/{{total}}"
+    "Zoom": "縮放"
   }
 }

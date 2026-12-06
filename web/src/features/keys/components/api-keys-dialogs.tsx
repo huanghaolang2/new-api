@@ -16,6 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useIsCompanyUser } from '@/lib/admin-permissions'
+import { CompanyAccess, hasCompanyAccess } from '@/lib/company-access'
+import { useAuthStore } from '@/stores/auth-store'
+
 import { ApiKeysDeleteDialog } from './api-keys-delete-dialog'
 import { ApiKeysMutateDrawer } from './api-keys-mutate-drawer'
 import { useApiKeys } from './api-keys-provider'
@@ -24,6 +28,12 @@ import { CCSwitchDialog } from './dialogs/cc-switch-dialog'
 export function ApiKeysDialogs() {
   const { open, setOpen, currentRow, resolvedKey } = useApiKeys()
 
+  const user = useAuthStore((s) => s.auth.user)
+  const company = useIsCompanyUser()
+  if (company && (!user || !hasCompanyAccess(user, CompanyAccess.KeyIssue))) {
+    return null
+  }
+
   return (
     <>
       <ApiKeysMutateDrawer
@@ -31,12 +41,14 @@ export function ApiKeysDialogs() {
         onOpenChange={(isOpen) => !isOpen && setOpen(null)}
         currentRow={open === 'update' ? currentRow || undefined : undefined}
       />
-      <ApiKeysDeleteDialog />
-      <CCSwitchDialog
-        open={open === 'cc-switch'}
-        onOpenChange={(isOpen) => !isOpen && setOpen(null)}
-        tokenKey={resolvedKey}
-      />
+      {!company && <ApiKeysDeleteDialog />}
+      {!company && (
+        <CCSwitchDialog
+          open={open === 'cc-switch'}
+          onOpenChange={(isOpen) => !isOpen && setOpen(null)}
+          tokenKey={resolvedKey}
+        />
+      )}
     </>
   )
 }

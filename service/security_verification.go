@@ -446,6 +446,9 @@ func verificationOAuthProviders(user *model.User) ([]VerificationOAuthProvider, 
 		}
 		var userID string
 		if custom, ok := provider.(*oauth.GenericOAuthProvider); ok {
+			if custom.GetConfig().IsCompanyOIDC() {
+				continue // Company OIDC supports login only, not step-up verification.
+			}
 			userID = bindings[custom.GetProviderId()]
 		} else {
 			switch provider.ProviderUserIDColumn() {

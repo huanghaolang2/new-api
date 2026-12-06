@@ -23,9 +23,18 @@ import {
   DASHBOARD_SECTION_IDS,
   DASHBOARD_DEFAULT_SECTION,
 } from '@/features/dashboard/section-registry'
+import { dashboardRole } from '@/lib/admin-permissions'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 export const Route = createFileRoute('/_authenticated/dashboard/$section')({
   beforeLoad: ({ params }) => {
+    if (
+      params.section === 'users' &&
+      dashboardRole(useAuthStore.getState().auth.user) < ROLE.ADMIN
+    ) {
+      throw redirect({ to: '/errors/$error', params: { error: 'forbidden' } })
+    }
     const validSections = DASHBOARD_SECTION_IDS as unknown as string[]
     if (!validSections.includes(params.section)) {
       throw redirect({

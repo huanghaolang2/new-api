@@ -20,7 +20,11 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useStatus } from '@/hooks/use-status'
-import { parseHeaderNavModulesFromStatus } from '@/lib/nav-modules'
+import { canOpenCompanyPage } from '@/lib/admin-permissions'
+import {
+  parseHeaderNavModulesFromStatus,
+  moduleAccessForUser,
+} from '@/lib/nav-modules'
 import { useAuthStore } from '@/stores/auth-store'
 
 export type TopNavLink = {
@@ -45,7 +49,7 @@ export type TopNavLink = {
  */
 export function useTopNavLinks(): TopNavLink[] {
   const { t } = useTranslation()
-  const { status } = useStatus()
+  const { status, accessReady } = useStatus()
   const { auth } = useAuthStore()
 
   // Parse HeaderNavModules
@@ -68,20 +72,31 @@ export function useTopNavLinks(): TopNavLink[] {
   }
 
   // Console -> /dashboard (new console path)
-  if (modules?.console !== false) {
+  if (
+    modules?.console !== false &&
+    canOpenCompanyPage(auth.user, '/dashboard')
+  ) {
     links.push({ title: t('Console'), href: '/dashboard' })
   }
 
   // Pricing
   const pricing = modules?.pricing
-  if (pricing && typeof pricing === 'object' && pricing.enabled) {
+  if (
+    pricing &&
+    typeof pricing === 'object' &&
+    moduleAccessForUser(pricing, auth.user, accessReady).enabled
+  ) {
     const requiresAuth = pricing.requireAuth && !isAuthed
     links.push({ title: t('Model Square'), href: '/pricing', requiresAuth })
   }
 
   // Rankings
   const rankings = modules?.rankings
-  if (rankings && typeof rankings === 'object' && rankings.enabled) {
+  if (
+    rankings &&
+    typeof rankings === 'object' &&
+    moduleAccessForUser(rankings, auth.user, accessReady).enabled
+  ) {
     const requiresAuth = rankings.requireAuth && !isAuthed
     links.push({ title: t('Rankings'), href: '/rankings', requiresAuth })
   }

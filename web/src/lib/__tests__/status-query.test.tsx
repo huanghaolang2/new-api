@@ -21,17 +21,21 @@ import { cleanup, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
+import { usePricingData } from '@/features/pricing/hooks/use-pricing-data'
 import { useStatus } from '@/hooks/use-status'
 import { api } from '@/lib/api'
+import { CompanyAccess } from '@/lib/company-access'
 import {
   getModuleAccessForGuard,
   type HeaderNavModule,
 } from '@/lib/nav-modules'
 import {
+  STATUS_STORAGE_KEY,
   STATUS_QUERY_KEY,
   ensureStatus,
   statusQueryOptions,
 } from '@/lib/status-query'
+import { useAuthStore } from '@/stores/auth-store'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 /**
@@ -263,3 +267,70 @@ describe('module guard status freshness', () => {
     }
   )
 })
+
+test.each([false, true])(
+  'company log pricing follows public module visibility (public=%s)',
+  async (publicPricing) => {
+    window.localStorage.setItem(
+      STATUS_STORAGE_KEY,
+      JSON.stringify({ HeaderNavModules: { pricing: true } })
+    )
+    const client = createQueryClient()
+    const previous = useAuthStore.getState().auth.user
+    useAuthStore.getState().auth.setUser({
+      id: 39,
+      role: 1,
+      username: 'employee',
+      permissions: { company_access: [CompanyAccess.PersonalRead] },
+    })
+    const calls: string[] = []
+    apiClient.get = async (url) => {
+      calls.push(url)
+      if (url === '/api/status') {
+        return {
+          data: {
+            success: true,
+            data: {
+              HeaderNavModules: {
+                pricing: { enabled: true, requireAuth: !publicPricing },
+              },
+            },
+          },
+        }
+      }
+      if (url === '/api/pricing') {
+        return {
+          data: {
+            success: true,
+            data: [{ model_name: 'public-model' }],
+            vendors: [],
+          },
+        }
+      }
+      throw new Error(url)
+    }
+    client.setQueryData(
+      ['pricing'],
+      { success: true, data: [{ model_name: 'cached-model' }], vendors: [] },
+      { updatedAt: 1 }
+    )
+    try {
+      const { result } = renderHook(() => usePricingData(), {
+        wrapper: wrapper(client),
+      })
+      const access = await getModuleAccessForGuard(client, 'pricing')
+      expect(access.enabled).toBe(publicPricing)
+      if (publicPricing) {
+        await waitFor(() =>
+          expect(result.current.models[0]?.model_name).toBe('public-model')
+        )
+      } else {
+        expect(calls).not.toContain('/api/pricing')
+        expect(result.current.models).toEqual([])
+      }
+    } finally {
+      cleanup()
+      useAuthStore.getState().auth.setUser(previous)
+    }
+  }
+)

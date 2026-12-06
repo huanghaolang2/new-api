@@ -177,139 +177,140 @@ export function DataTableRowActions<TData>({
   return (
     <div className='-ml-1.5 flex items-center gap-1'>
       {!company && (
-        <>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant='ghost'
-                  size='icon-sm'
-                  onClick={handleToggleStatus}
-                  disabled={isTogglingStatus}
-                  aria-label={toggleLabel}
-                  className={
-                    isEnabled
-                      ? 'text-destructive hover:text-destructive'
-                      : 'text-emerald-600 hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-400'
-                  }
-                />
-              }
-            >
-              {statusIcon}
-            </TooltipTrigger>
-            <TooltipContent>{toggleLabel}</TooltipContent>
-          </Tooltip>
-
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant='ghost'
-                  size='icon-sm'
-                  onClick={() => {
-                    setCurrentRow(apiKey)
-                    setOpen('update')
-                  }}
-                  aria-label={t('Edit')}
-                />
-              }
-            >
-              <Edit />
-            </TooltipTrigger>
-            <TooltipContent>{t('Edit')}</TooltipContent>
-          </Tooltip>
-        </>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant='ghost'
+                size='icon-sm'
+                onClick={handleToggleStatus}
+                disabled={isTogglingStatus}
+                aria-label={toggleLabel}
+                className={
+                  isEnabled
+                    ? 'text-destructive hover:text-destructive'
+                    : 'text-emerald-600 hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-400'
+                }
+              />
+            }
+          >
+            {statusIcon}
+          </TooltipTrigger>
+          <TooltipContent>{toggleLabel}</TooltipContent>
+        </Tooltip>
       )}
-      <DataTableRowActionMenu
-        ariaLabel={t('Open menu')}
-        contentClassName='w-[200px]'
-        modal={false}
-      >
-        <DropdownMenuItem
-          disabled={isRealKeyLoading}
-          onClick={async () => {
-            const realKey = await resolveRealKey(apiKey.id)
-            if (!realKey) return
-            const ok = await copyToClipboard(realKey)
-            if (ok) toast.success(t('Copied'))
-          }}
+      {(!company || apiKey.company_managed) && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant='ghost'
+                size='icon-sm'
+                onClick={() => {
+                  setCurrentRow(apiKey)
+                  setOpen('update')
+                }}
+                aria-label={t('Edit')}
+              />
+            }
+          >
+            <Edit />
+          </TooltipTrigger>
+          <TooltipContent>{t('Edit')}</TooltipContent>
+        </Tooltip>
+      )}
+      {apiKey.owned !== false && (
+        <DataTableRowActionMenu
+          ariaLabel={t('Open menu')}
+          contentClassName='w-[200px]'
+          modal={false}
         >
-          {t('Copy Key')}
-          <DropdownMenuShortcut>
-            <Copy size={16} />
-          </DropdownMenuShortcut>
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          disabled={isRealKeyLoading}
-          onClick={async () => {
-            const realKey = await resolveRealKey(apiKey.id)
-            if (!realKey) return
-            const connStr = encodeChannelConnectionInfo(
-              realKey,
-              getServerAddress()
-            )
-            const ok = await copyToClipboard(connStr)
-            if (ok) toast.success(t('Copied'))
-          }}
-        >
-          {t('Copy Connection Info')}
-          <DropdownMenuShortcut>
-            <Link size={16} />
-          </DropdownMenuShortcut>
-        </DropdownMenuItem>
-        {!company && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onClick={async () => {
-                const realKey = await resolveRealKey(apiKey.id)
-                if (!realKey) return
-                setResolvedKey(realKey)
-                setCurrentRow(apiKey)
-                setOpen('cc-switch')
-              }}
-            >
-              {t('CC Switch')}
-              <DropdownMenuShortcut>
-                <ArrowRightLeft size={16} />
-              </DropdownMenuShortcut>
-            </DropdownMenuItem>
-            {hasChatPresets && (
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger>{t('Chat')}</DropdownMenuSubTrigger>
-                <DropdownMenuSubContent>
-                  {chatPresets.map((preset) => (
-                    <DropdownMenuItem
-                      key={preset.id}
-                      onClick={() => handleOpenChatPreset(preset)}
-                    >
-                      {preset.name}
-                      {preset.type !== 'web' && (
-                        <DropdownMenuShortcut>
-                          <ExternalLink size={16} />
-                        </DropdownMenuShortcut>
-                      )}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-            )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onClick={() => {
-                setCurrentRow(apiKey)
-                setOpen('delete')
-              }}
-              className='text-destructive focus:text-destructive'
-            >
-              {t('Delete')}
-              <DropdownMenuShortcut>
-                <Trash2 size={16} />
-              </DropdownMenuShortcut>
-            </DropdownMenuItem>
-          </>
-        )}
-      </DataTableRowActionMenu>
+          <DropdownMenuItem
+            disabled={isRealKeyLoading}
+            onClick={async () => {
+              const realKey = await resolveRealKey(apiKey.id)
+              if (!realKey) return
+              const ok = await copyToClipboard(realKey)
+              if (ok) toast.success(t('Copied'))
+            }}
+          >
+            {t('Copy Key')}
+            <DropdownMenuShortcut>
+              <Copy size={16} />
+            </DropdownMenuShortcut>
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={isRealKeyLoading}
+            onClick={async () => {
+              const realKey = await resolveRealKey(apiKey.id)
+              if (!realKey) return
+              const connStr = encodeChannelConnectionInfo(
+                realKey,
+                getServerAddress()
+              )
+              const ok = await copyToClipboard(connStr)
+              if (ok) toast.success(t('Copied'))
+            }}
+          >
+            {t('Copy Connection Info')}
+            <DropdownMenuShortcut>
+              <Link size={16} />
+            </DropdownMenuShortcut>
+          </DropdownMenuItem>
+          {!company && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onClick={async () => {
+                  const realKey = await resolveRealKey(apiKey.id)
+                  if (!realKey) return
+                  setResolvedKey(realKey)
+                  setCurrentRow(apiKey)
+                  setOpen('cc-switch')
+                }}
+              >
+                {t('CC Switch')}
+                <DropdownMenuShortcut>
+                  <ArrowRightLeft size={16} />
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
+              {hasChatPresets && (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>{t('Chat')}</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    {chatPresets.map((preset) => (
+                      <DropdownMenuItem
+                        key={preset.id}
+                        onClick={() => handleOpenChatPreset(preset)}
+                      >
+                        {preset.name}
+                        {preset.type !== 'web' && (
+                          <DropdownMenuShortcut>
+                            <ExternalLink size={16} />
+                          </DropdownMenuShortcut>
+                        )}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onClick={() => {
+                  setCurrentRow(apiKey)
+                  setOpen('delete')
+                }}
+                className='text-destructive focus:text-destructive'
+              >
+                {t('Delete')}
+                <DropdownMenuShortcut>
+                  <Trash2 size={16} />
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
+            </>
+          )}
+        </DataTableRowActionMenu>
+      )}
     </div>
   )
 }

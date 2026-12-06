@@ -80,6 +80,11 @@ export const EMPTY_PERMISSION_CATALOG: PermissionCatalog = {
   roles: [],
 }
 
+export function dashboardRole(user: AuthUser | null | undefined): number {
+  if (isCompanyUser(user)) return ROLE.USER
+  return user?.role ?? ROLE.GUEST
+}
+
 export function useIsCompanyUser(): boolean {
   return useAuthStore((state) => isCompanyUser(state.auth.user))
 }

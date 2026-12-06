@@ -17,8 +17,34 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
+import { createContext, useContext } from 'react'
 
+import { useStatus } from '@/hooks/use-status'
+import {
+  getModuleAccessFromStatus,
+  moduleAccessForUser,
+} from '@/lib/nav-modules'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
+
+const PricingLinksContext = createContext(false)
+
+export function PricingLinksProvider({
+  children,
+}: {
+  children: React.ReactNode
+}) {
+  const user = useAuthStore((s) => s.auth.user)
+  const { status, accessReady } = useStatus()
+  const pricingLinks = moduleAccessForUser(
+    getModuleAccessFromStatus(status, 'pricing'),
+    user,
+    accessReady
+  ).enabled
+  return (
+    <PricingLinksContext value={pricingLinks}>{children}</PricingLinksContext>
+  )
+}
 
 type EntityLinkBaseProps = {
   className?: string
@@ -40,6 +66,14 @@ type ModelLinkProps = EntityLinkBaseProps & {
  * on hover.
  */
 export function ModelLink(props: ModelLinkProps) {
+  const allowed = useContext(PricingLinksContext)
+  if (!allowed) {
+    return (
+      <span className={props.className}>
+        {props.children ?? props.modelName}
+      </span>
+    )
+  }
   return (
     <Link
       to='/pricing/$modelId'
@@ -67,6 +101,12 @@ type VendorLinkProps = EntityLinkBaseProps & {
  * wraps.
  */
 export function VendorLink(props: VendorLinkProps) {
+  const allowed = useContext(PricingLinksContext)
+  if (!allowed) {
+    return (
+      <span className={props.className}>{props.children ?? props.vendor}</span>
+    )
+  }
   return (
     <Link
       to='/pricing'

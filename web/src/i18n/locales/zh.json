@@ -102,6 +102,7 @@
     "{{name}} failed: {{error}}": "{{name}} 运行失败：{{error}}",
     "{{name}} stops processing requests, including on channels that added it.": "{{name}} 将停止处理请求，包括添加了它的渠道。",
     "{{name}}: {{reason}}": "{{name}}：{{reason}}",
+    "{{on}} of {{total}} on": "已开启 {{on}}/{{total}}",
     "{{operation}} (ID: {{id}})": "{{operation}}（ID: {{id}}）",
     "{{percent}}% OFF": "优惠 {{percent}}%",
     "{{percent}}% used": "已用 {{percent}}%",
@@ -1412,6 +1413,8 @@
     "Community plugins": "社区插件",
     "Community plugins are published and maintained by their authors. Check the source before you install.": "社区插件由作者发布和维护，安装前建议先查看源码。",
     "Compact": "紧凑",
+    "Company administrator": "公司管理员",
+    "Company employee": "公司员工",
     "Company sign-in": "公司统一登录",
     "Compare each vendor's token share across the past few weeks": "对比过去几周各厂商的 Token 份额",
     "Compare each vendor's token share across the past year": "对比过去一年各厂商的 Token 份额",
@@ -5033,6 +5036,7 @@
     "Plugin login failed: {{error}}": "插件登录失败：{{error}}",
     "Plugin metadata": "插件元数据",
     "Plugin metadata contains an unknown field \"{{field}}\". If this plugin was downloaded from the official marketplace, it may require a newer version of new-api. Try updating new-api and installing the plugin again.": "插件元数据包含未知字段“{{field}}”。如果插件来自官方市场，可能需要更高版本的 new-api。请尝试更新 new-api 后重新安装插件。",
+    "Plugin routes": "插件路由",
     "Plugin sandbox": "插件沙盒",
     "Plugin saved, activation required": "插件已保存，待激活",
     "Plugin setting updated": "插件设置已更新",
@@ -7827,8 +7831,6 @@
     "Zhipu": "智谱",
     "Zhipu GLM": "智谱GLM",
     "Zhipu V4": "智谱 V4",
-    "Zoom": "缩放",
-    "Plugin routes": "插件路由",
-    "{{on}} of {{total}} on": "已开启 {{on}}/{{total}}"
+    "Zoom": "缩放"
   }
 }

@@ -23,6 +23,9 @@ import { z } from 'zod'
 // ============================================================================
 
 export const apiKeySchema = z.object({
+  recipient_name: z.string().optional(),
+  company_managed: z.boolean().optional(),
+  owned: z.boolean().optional(),
   id: z.number(),
   name: z.string(),
   key: z.string(),

@@ -46,6 +46,74 @@ func ListCompanyKeyPolicies(ctx context.Context, providerID, offset, limit int) 
 	return rows, total, err
 }
 
+// CompanyConsoleKey carries policy fields for managed rows. Only keys owned by
+// the viewer are hydrated with the ordinary personal token details.
+type CompanyConsoleKey struct {
+	TokenID        int
+	OwnerID        int
+	RecipientName  string
+	Name           string
+	Status         int
+	ModelLimits    string
+	UnlimitedQuota bool
+	RemainQuota    int
+	Editable       bool
+	OwnToken       *Token `gorm:"-"`
+}
+
+func ListCompanyConsoleKeys(ctx context.Context, providerID, viewerID int, keyword, credential string, offset, limit int) ([]CompanyConsoleKey, int64, error) {
+	db := DB.WithContext(ctx)
+	managed := companyManagedKeys(db, providerID).Select("DISTINCT i.token_id, u.display_name")
+	q := db.Table("tokens AS k").
+		Joins("LEFT JOIN (?) AS managed ON managed.token_id = k.id", managed).
+		Where("k.deleted_at IS NULL AND (k.user_id = ? OR managed.token_id IS NOT NULL)", viewerID)
+	if keyword != "" {
+		pattern, err := sanitizeLikePattern(keyword)
+		if err != nil {
+			return nil, 0, err
+		}
+		q = q.Where("k.name LIKE ? ESCAPE '!'", pattern)
+	}
+	if credential != "" {
+		pattern, err := sanitizeLikePattern(strings.TrimPrefix(credential, "sk-"))
+		if err != nil {
+			return nil, 0, err
+		}
+		// A credential search must never act as an oracle for another owner.
+		q = q.Where("k.user_id = ? AND k."+commonKeyCol+" LIKE ? ESCAPE '!'", viewerID, pattern)
+	}
+	var total int64
+	if err := q.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var rows []CompanyConsoleKey
+	err := q.Select("k.id AS token_id, k.user_id AS owner_id, k.name, k.status, k.model_limits, k.unlimited_quota, k.remain_quota, managed.display_name AS recipient_name, CASE WHEN managed.token_id IS NULL THEN 0 ELSE 1 END AS editable").
+		Order("k.id DESC").Offset(offset).Limit(limit).Scan(&rows).Error
+	if err != nil {
+		return nil, 0, err
+	}
+	var ids []int
+	for _, row := range rows {
+		if row.OwnerID == viewerID {
+			ids = append(ids, row.TokenID)
+		}
+	}
+	if len(ids) > 0 {
+		var owned []*Token
+		if err := db.Where("user_id = ? AND id IN ?", viewerID, ids).Find(&owned).Error; err != nil {
+			return nil, 0, err
+		}
+		byID := make(map[int]*Token, len(owned))
+		for _, token := range owned {
+			byID[token.Id] = token
+		}
+		for i := range rows {
+			rows[i].OwnToken = byID[rows[i].TokenID]
+		}
+	}
+	return rows, total, nil
+}
+
 func GetCompanyKeyPolicy(ctx context.Context, providerID, tokenID int) (CompanyKeyPolicy, []string, error) {
 	db := DB.WithContext(ctx)
 	var policy CompanyKeyPolicy
